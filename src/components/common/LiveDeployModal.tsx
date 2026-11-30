@@ -242,7 +242,7 @@ export const LiveDeployModal: React.FC<LiveDeployModalProps> = ({ isOpen, onClos
                   <div>
                     <h4 className="font-bold text-slate-900 text-sm">Click "Deploy to Cloud Run" in Top-Right Toolbar</h4>
                     <p className="text-slate-600 mt-1 leading-relaxed">
-                      Look at the top-right corner of the AI Studio screen and click the <strong>Deploy / Rocket icon</strong> (next to Share/Download). Select your Google Cloud Project (e.g., <code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">smart-health-management-6cc87</code>).
+                      Look at the top-right corner of the AI Studio screen and click the <strong>Deploy / Rocket icon</strong> (next to Share/Download). Select your active Google Cloud / Firebase Project (<code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">total-freedom-z48x0</code>).
                     </p>
                   </div>
                 </div>
@@ -266,7 +266,7 @@ export const LiveDeployModal: React.FC<LiveDeployModalProps> = ({ isOpen, onClos
                   <div>
                     <h4 className="font-bold text-slate-900 text-sm">Verify Cloud Firestore Rules</h4>
                     <p className="text-slate-600 mt-1 leading-relaxed">
-                      In your Firebase Console (<code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">smart-health-management-6cc87</code>), open <strong>Firestore Database &rarr; Rules</strong> so all hospital, doctor, and patient registrations sync in real time.
+                      In your Firebase Console (<code className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">total-freedom-z48x0</code>), open <strong>Firestore Database &rarr; Rules</strong> so all hospital, doctor, and patient registrations sync in real time.
                     </p>
                   </div>
                 </div>
@@ -387,7 +387,7 @@ PORT=3000
 GEMINI_API_KEY=your_gemini_api_key
 SMTP_USER=aivirtualcare@gmail.com
 SMTP_PASS=your_gmail_app_password
-VITE_FIREBASE_PROJECT_ID=smart-health-management-6cc87`}
+VITE_FIREBASE_PROJECT_ID=total-freedom-z48x0`}
                 </pre>
               </div>
             </div>

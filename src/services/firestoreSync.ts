@@ -1,15 +1,14 @@
-import { db, firebaseConfig } from './firebaseAuth';
+import { db, smartHealthDb, auth, firebaseConfig } from './firebaseAuth';
 import {
   collection,
   doc,
   setDoc,
   deleteDoc,
   getDocs,
-  query,
-  where,
   serverTimestamp,
 } from 'firebase/firestore';
-import { User, Appointment, DoctorLeaveRequest } from '../types';
+import { User, Appointment, DoctorLeaveRequest, DriverSafetyReading } from '../types';
+import { OperationType, reportFirestoreDiagnostic } from './firestoreErrorHandler';
 
 export interface FirestoreDocumentRecord {
   id: string;
@@ -26,75 +25,135 @@ export interface FirestoreDocumentRecord {
   status: 'verified' | 'pending' | 'rejected';
 }
 
+// Lightweight in-memory directory index mapping userId -> lowercased email so
+// cross-device Firestore queries & security rules always have participant emails.
+const userEmailIndex = new Map<string, string>();
+
+export function indexUsersForFirestoreSync(users: Partial<User>[]): void {
+  for (const u of users || []) {
+    if (u?.id && u?.email) {
+      userEmailIndex.set(u.id, u.email.trim().toLowerCase());
+    }
+  }
+}
+
+export function resolveIndexedUserEmail(userId?: string | null, explicitEmail?: string | null): string | null {
+  if (explicitEmail && explicitEmail.trim()) {
+    return explicitEmail.trim().toLowerCase();
+  }
+  if (userId && userEmailIndex.has(userId)) {
+    return userEmailIndex.get(userId) || null;
+  }
+  return null;
+}
+
+function getCurrentAuthMeta() {
+  return {
+    ownerUid: auth?.currentUser?.uid || null,
+    actorEmail: auth?.currentUser?.email ? auth.currentUser.email.trim().toLowerCase() : null,
+  };
+}
+
+/**
+ * Strips or truncates oversized base64 strings (>150KB) so Firestore documents never exceed the 1MB document limit.
+ */
+function sanitizeForFirestoreLimit(obj: any): any {
+  const raw = JSON.parse(JSON.stringify(obj));
+  const stripLargeBase64 = (val: any): any => {
+    if (typeof val === 'string') {
+      if (val.startsWith('data:') && val.length > 150000) {
+        return `${val.slice(0, 64)}...[stored-on-server-storage]`;
+      }
+      return val;
+    }
+    if (Array.isArray(val)) {
+      return val.map(stripLargeBase64);
+    }
+    if (val && typeof val === 'object') {
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        out[k] = stripLargeBase64(v);
+      }
+      return out;
+    }
+    return val;
+  };
+  return stripLargeBase64(raw);
+}
+
+async function writeDocToBothDbs(collectionName: string, docId: string, data: any): Promise<void> {
+  const tasks: Promise<any>[] = [];
+  if (db) {
+    tasks.push(setDoc(doc(db, collectionName, docId), data, { merge: true }));
+  }
+  if (smartHealthDb && smartHealthDb !== db) {
+    tasks.push(setDoc(doc(smartHealthDb, collectionName, docId), data, { merge: true }).catch(() => {}));
+  }
+  await Promise.all(tasks);
+}
+
 /**
  * Synchronizes an individual user's complete profile and identification documents to Cloud Firestore.
- * User requirement: in the collections, give the 4 distinct user collections:
- * - Admin
- * - Hospitals
- * - Patients
- * - Doctor
- * Users are stored in their respective dedicated collection as well as central 'users'.
  */
 export async function syncUserToFirestore(user: User): Promise<boolean> {
-  if (!db) {
-    console.warn('[Firestore] Firebase Firestore not initialized.');
+  if (!db || !user?.id) {
     return false;
   }
 
+  if (user.email) {
+    userEmailIndex.set(user.id, user.email.trim().toLowerCase());
+  }
+
   try {
-    const sanitizedUser = JSON.parse(JSON.stringify(user));
+    const sanitizedUser = sanitizeForFirestoreLimit(user);
+    const normalizedEmail = (user.email || '').trim().toLowerCase();
     const payload = {
       ...sanitizedUser,
+      email: normalizedEmail || sanitizedUser.email,
       syncedToFirestoreAt: new Date().toISOString(),
       lastUpdated: serverTimestamp(),
     };
 
     // 1. Central 'users' collection
-    await setDoc(doc(db, 'users', user.id), payload, { merge: true });
+    await writeDocToBothDbs('users', user.id, payload);
 
-    // 2. User Requirement: Four distinct dedicated collections for separate view in Firebase Console
-    if (user.role === 'admin') {
-      await setDoc(doc(db, 'Admin', user.id), payload, { merge: true });
-      await setDoc(doc(db, 'admins', user.id), payload, { merge: true });
-    } else if (user.role === 'hospital') {
-      await setDoc(doc(db, 'Hospitals', user.id), payload, { merge: true });
-      await setDoc(doc(db, 'hospitals', user.id), payload, { merge: true });
-    } else if (user.role === 'patient') {
-      await setDoc(doc(db, 'Patients', user.id), payload, { merge: true });
-      await setDoc(doc(db, 'patients', user.id), payload, { merge: true });
-    } else if (user.role === 'doctor') {
-      await setDoc(doc(db, 'Doctor', user.id), payload, { merge: true });
-      await setDoc(doc(db, 'doctors', user.id), payload, { merge: true });
-    }
+    // 2. Role-partitioned collections (best-effort, non-blocking for primary sync)
+    const roleTargets: string[] = [];
+    if (user.role === 'admin') roleTargets.push('Admin', 'admins');
+    else if (user.role === 'hospital') roleTargets.push('Hospitals', 'hospitals');
+    else if (user.role === 'patient') roleTargets.push('Patients', 'patients');
+    else if (user.role === 'doctor') roleTargets.push('Doctor', 'doctors');
 
-    // If user has uploaded documents, also index them into the central 'documents' collection in Firestore
+    await Promise.all(
+      roleTargets.map((col) => writeDocToBothDbs(col, user.id, payload).catch(() => {}))
+    );
+
+    // 3. Index uploaded documents into 'documents' collection
     if (user.uploadedDocuments && user.uploadedDocuments.length > 0) {
       for (const uDoc of user.uploadedDocuments) {
-        const docRef = doc(db, 'documents', `${user.id}_${uDoc.id}`);
-        await setDoc(
-          docRef,
-          {
-            id: uDoc.id,
-            userId: user.id,
-            userName: user.name,
-            userEmail: user.email,
-            userRole: user.role,
-            documentType: uDoc.type,
-            documentTitle: uDoc.name,
-            documentUrl: uDoc.url || '',
-            uploadedAt: uDoc.uploadedAt || new Date().toISOString(),
-            status: user.status === 'active' ? 'verified' : 'pending',
-            syncedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        );
+        const safeUrl =
+          uDoc.url && uDoc.url.startsWith('data:') && uDoc.url.length > 150000
+            ? `/api/users/${user.id}/document/${uDoc.id}`
+            : uDoc.url || '';
+        await writeDocToBothDbs('documents', `${user.id}_${uDoc.id}`, {
+          id: uDoc.id,
+          userId: user.id,
+          userName: user.name,
+          userEmail: normalizedEmail,
+          userRole: user.role,
+          documentType: uDoc.type,
+          documentTitle: uDoc.name,
+          documentUrl: safeUrl,
+          uploadedAt: uDoc.uploadedAt || new Date().toISOString(),
+          status: user.status === 'active' ? 'verified' : 'pending',
+          syncedAt: new Date().toISOString(),
+        }).catch(() => {});
       }
     }
 
-    console.log(`[Firestore] Successfully synced user ${user.id} (${user.name}) to 'users' and '${user.role}' collection.`);
     return true;
-  } catch (err: any) {
-    console.warn(`[Firestore] Sync notice for user ${user.id}:`, err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `users/${user.id}`);
     return false;
   }
 }
@@ -110,12 +169,12 @@ export async function deleteUserFromFirestore(userId: string): Promise<boolean> 
       try {
         await deleteDoc(doc(db, col, userId));
       } catch {
-        // ignore missing
+        // ignore missing or restricted legacy mirrors
       }
     }
     return true;
-  } catch (err: any) {
-    console.warn(`[Firestore] Error deleting user ${userId}:`, err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.DELETE, `users/${userId}`);
     return false;
   }
 }
@@ -131,15 +190,15 @@ export async function deleteFirestoreRecord(collectionName: string, id: string):
     }
     await deleteDoc(doc(db, collectionName, id));
     return true;
-  } catch (err: any) {
-    console.warn(`[Firestore] Error deleting record ${id} from ${collectionName}:`, err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.DELETE, `${collectionName}/${id}`);
     return false;
   }
 }
 
 /**
  * Clean & Reset all collections in Cloud Firestore to zero state.
- * Preserves Master Administrator HEMANTH in 'Admin' and 'users'.
+ * Preserves Master Administrator in 'Admin' and 'users'.
  */
 export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Promise<{ success: boolean; deletedCount: number; error?: string }> {
   if (!db) return { success: false, deletedCount: 0, error: 'Firestore is not initialized' };
@@ -153,9 +212,11 @@ export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Pro
     'Patients',
     'patients',
     'appointments',
+    'emergency_alerts',
     'emergencies',
     'prescriptions',
     'iot_readings',
+    'driver_readings',
     'healthcare_items',
     'scheduled_surgeries',
     'doctor_leaves',
@@ -176,17 +237,16 @@ export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Pro
           const isMasterAdmin =
             keepAdminOnly &&
             (docItem.id === 'admin-hemanth' ||
-             docItem.id === 'user-admin' ||
-             (data && (data.role === 'admin' || (data.email && data.email.toLowerCase().includes('hemanth')))));
+              docItem.id === 'user-admin' ||
+              (data && (data.role === 'admin' || (data.email && String(data.email).toLowerCase().includes('hemanth')))));
           if (isMasterAdmin && (colName === 'Admin' || colName === 'admins' || colName === 'users')) {
-            // Keep admin
             continue;
           }
           await deleteDoc(doc(db, colName, docItem.id));
           deletedCount++;
         }
-      } catch (colErr: any) {
-        console.warn(`[Firestore] Notice while clearing ${colName}:`, colErr.message);
+      } catch (colErr: unknown) {
+        reportFirestoreDiagnostic(colErr, OperationType.DELETE, colName);
       }
     }
     return { success: true, deletedCount };
@@ -199,7 +259,7 @@ export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Pro
  * Syncs a single standalone document record to Firestore collection 'documents'
  */
 export async function syncDocumentRecordToFirestore(docRecord: FirestoreDocumentRecord): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !docRecord?.id) return false;
   try {
     const docRef = doc(db, 'documents', docRecord.id);
     await setDoc(
@@ -212,76 +272,118 @@ export async function syncDocumentRecordToFirestore(docRecord: FirestoreDocument
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Document sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `documents/${docRecord.id}`);
     return false;
   }
 }
 
 /**
- * Syncs an appointment to Firestore collection 'appointments'
+ * Syncs an appointment to Firestore collection 'appointments' with participant email metadata
+ * so role-scoped real-time `onSnapshot` listeners across devices update instantaneously.
  */
-export async function syncAppointmentToFirestore(apt: Appointment): Promise<boolean> {
-  if (!db) return false;
+export async function syncAppointmentToFirestore(
+  apt: Appointment & { patientEmail?: string; doctorEmail?: string; hospitalEmail?: string }
+): Promise<boolean> {
+  if (!db || !apt?.id) return false;
   try {
     const aptRef = doc(db, 'appointments', apt.id);
-    const sanitized = JSON.parse(JSON.stringify(apt));
+    const sanitized = sanitizeForFirestoreLimit(apt);
+    const { ownerUid, actorEmail } = getCurrentAuthMeta();
+    const patientEmail = resolveIndexedUserEmail(apt.patientId, apt.patientEmail) || (actorEmail && !apt.doctorEmail ? actorEmail : null);
+    const doctorEmail = resolveIndexedUserEmail(apt.doctorId, apt.doctorEmail);
+    const hospitalEmail = resolveIndexedUserEmail(apt.hospitalId, apt.hospitalEmail);
+
     await setDoc(
       aptRef,
       {
         ...sanitized,
+        patientUid: ownerUid || sanitized.patientUid || null,
+        patientEmail: patientEmail || sanitized.patientEmail || '',
+        doctorEmail: doctorEmail || sanitized.doctorEmail || '',
+        hospitalEmail: hospitalEmail || sanitized.hospitalEmail || '',
         syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Appointment sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `appointments/${apt.id}`);
     return false;
   }
 }
 
 /**
- * Syncs doctor leave requests to Firestore
+ * Syncs doctor leave requests to Firestore collection 'doctor_leaves'
  */
-export async function syncDoctorLeaveToFirestore(leave: DoctorLeaveRequest): Promise<boolean> {
-  if (!db) return false;
+export async function syncDoctorLeaveToFirestore(
+  leave: DoctorLeaveRequest & { doctorEmail?: string; hospitalEmail?: string }
+): Promise<boolean> {
+  if (!db || !leave?.id) return false;
   try {
     const leaveRef = doc(db, 'doctor_leaves', leave.id);
+    const sanitized = sanitizeForFirestoreLimit(leave);
+    const { ownerUid } = getCurrentAuthMeta();
+    const doctorEmail = resolveIndexedUserEmail(leave.doctorId, leave.doctorEmail);
+    const hospitalEmail = resolveIndexedUserEmail(leave.hospitalId, leave.hospitalEmail);
+
     await setDoc(
       leaveRef,
       {
-        ...leave,
+        ...sanitized,
+        ownerUid: ownerUid || sanitized.ownerUid || null,
+        doctorEmail: doctorEmail || sanitized.doctorEmail || '',
+        hospitalEmail: hospitalEmail || sanitized.hospitalEmail || '',
         syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Leave request sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `doctor_leaves/${leave.id}`);
     return false;
   }
 }
 
 /**
- * Syncs an emergency alert to Firestore collection 'emergencies'
+ * Syncs an emergency alert to Firestore collection 'emergency_alerts'
  */
 export async function syncEmergencyToFirestore(emergency: any): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !emergency?.id) return false;
   try {
-    const emgRef = doc(db, 'emergencies', emergency.id);
-    const sanitized = JSON.parse(JSON.stringify(emergency));
+    const emgRef = doc(db, 'emergency_alerts', emergency.id);
+    const sanitized = sanitizeForFirestoreLimit(emergency);
+    const { ownerUid, actorEmail } = getCurrentAuthMeta();
+    const patientEmail =
+      resolveIndexedUserEmail(emergency.patientId, emergency.patientEmail) || actorEmail || '';
+    const doctorEmail =
+      resolveIndexedUserEmail(emergency.notifiedDoctorId || emergency.doctorId, emergency.doctorEmail) || '';
+    const targetHospitalEmail =
+      resolveIndexedUserEmail(
+        emergency.targetHospitalId || emergency.hospitalId,
+        emergency.targetHospitalEmail || emergency.hospitalEmail
+      ) || '';
+
     await setDoc(
       emgRef,
       {
         ...sanitized,
+        patientUid: ownerUid || sanitized.patientUid || null,
+        patientEmail,
+        doctorEmail,
+        targetHospitalEmail,
+        hospitalEmail: targetHospitalEmail,
+        broadcast: true,
         syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Emergency sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `emergency_alerts/${emergency.id}`);
     return false;
   }
 }
@@ -290,21 +392,31 @@ export async function syncEmergencyToFirestore(emergency: any): Promise<boolean>
  * Syncs a patient doctor request to Firestore collection 'patient_requests'
  */
 export async function syncPatientRequestToFirestore(request: any): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !request?.id) return false;
   try {
     const reqRef = doc(db, 'patient_requests', request.id);
-    const sanitized = JSON.parse(JSON.stringify(request));
+    const sanitized = sanitizeForFirestoreLimit(request);
+    const { ownerUid } = getCurrentAuthMeta();
+    const patientEmail = resolveIndexedUserEmail(request.patientId, request.patientEmail) || '';
+    const doctorEmail = resolveIndexedUserEmail(request.doctorId, request.doctorEmail) || '';
+    const hospitalEmail = resolveIndexedUserEmail(request.hospitalId, request.hospitalEmail) || '';
+
     await setDoc(
       reqRef,
       {
         ...sanitized,
+        patientUid: ownerUid || sanitized.patientUid || null,
+        patientEmail,
+        doctorEmail,
+        hospitalEmail,
         syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Patient request sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `patient_requests/${request.id}`);
     return false;
   }
 }
@@ -313,21 +425,29 @@ export async function syncPatientRequestToFirestore(request: any): Promise<boole
  * Syncs a prescription to Firestore collection 'prescriptions'
  */
 export async function syncPrescriptionToFirestore(rx: any): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !rx?.id) return false;
   try {
     const rxRef = doc(db, 'prescriptions', rx.id);
-    const sanitized = JSON.parse(JSON.stringify(rx));
+    const sanitized = sanitizeForFirestoreLimit(rx);
+    const { ownerUid } = getCurrentAuthMeta();
+    const patientEmail = resolveIndexedUserEmail(rx.patientId, rx.patientEmail) || '';
+    const doctorEmail = resolveIndexedUserEmail(rx.doctorId, rx.doctorEmail) || '';
+
     await setDoc(
       rxRef,
       {
         ...sanitized,
+        doctorUid: ownerUid || sanitized.doctorUid || null,
+        patientEmail,
+        doctorEmail,
         syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Prescription sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `prescriptions/${rx.id}`);
     return false;
   }
 }
@@ -336,21 +456,58 @@ export async function syncPrescriptionToFirestore(rx: any): Promise<boolean> {
  * Syncs an IoT reading to Firestore collection 'iot_readings'
  */
 export async function syncIoTReadingToFirestore(reading: any): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !reading?.id) return false;
   try {
     const rRef = doc(db, 'iot_readings', reading.id);
-    const sanitized = JSON.parse(JSON.stringify(reading));
+    const sanitized = sanitizeForFirestoreLimit(reading);
+    const { ownerUid, actorEmail } = getCurrentAuthMeta();
+    const patientEmail = resolveIndexedUserEmail(reading.patientId, reading.patientEmail) || actorEmail || '';
+
     await setDoc(
       rRef,
       {
         ...sanitized,
+        patientUid: ownerUid || sanitized.patientUid || null,
+        patientEmail,
         syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] IoT reading sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `iot_readings/${reading.id}`);
+    return false;
+  }
+}
+
+/**
+ * Syncs a driver safety telemetry reading to Firestore collection 'driver_readings'
+ */
+export async function syncDriverReadingToFirestore(
+  reading: DriverSafetyReading & { driverEmail?: string }
+): Promise<boolean> {
+  if (!db || !reading?.id) return false;
+  try {
+    const rRef = doc(db, 'driver_readings', reading.id);
+    const sanitized = sanitizeForFirestoreLimit(reading);
+    const { ownerUid, actorEmail } = getCurrentAuthMeta();
+    const driverEmail = resolveIndexedUserEmail(reading.driverId, reading.driverEmail) || actorEmail || '';
+
+    await setDoc(
+      rRef,
+      {
+        ...sanitized,
+        driverUid: ownerUid || sanitized.driverUid || null,
+        driverEmail,
+        syncedAt: new Date().toISOString(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `driver_readings/${reading.id}`);
     return false;
   }
 }
@@ -359,14 +516,14 @@ export async function syncIoTReadingToFirestore(reading: any): Promise<boolean> 
  * Syncs a healthcare item to Firestore collection 'healthcare_items'
  */
 export async function syncHealthcareItemToFirestore(item: any): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !item?.id) return false;
   try {
     const itemRef = doc(db, 'healthcare_items', item.id);
-    const sanitized = JSON.parse(JSON.stringify(item));
-    await setDoc(itemRef, { ...sanitized, syncedAt: new Date().toISOString() }, { merge: true });
+    const sanitized = sanitizeForFirestoreLimit(item);
+    await setDoc(itemRef, { ...sanitized, syncedAt: new Date().toISOString(), updatedAt: serverTimestamp() }, { merge: true });
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Item sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `healthcare_items/${item.id}`);
     return false;
   }
 }
@@ -375,14 +532,20 @@ export async function syncHealthcareItemToFirestore(item: any): Promise<boolean>
  * Syncs a scheduled surgery to Firestore collection 'scheduled_surgeries'
  */
 export async function syncScheduledSurgeryToFirestore(surg: any): Promise<boolean> {
-  if (!db) return false;
+  if (!db || !surg?.id) return false;
   try {
     const surgRef = doc(db, 'scheduled_surgeries', surg.id);
-    const sanitized = JSON.parse(JSON.stringify(surg));
-    await setDoc(surgRef, { ...sanitized, syncedAt: new Date().toISOString() }, { merge: true });
+    const sanitized = sanitizeForFirestoreLimit(surg);
+    const doctorEmail = resolveIndexedUserEmail(surg.doctorId, surg.doctorEmail) || '';
+    const hospitalEmail = resolveIndexedUserEmail(surg.hospitalId, surg.hospitalEmail) || '';
+    await setDoc(
+      surgRef,
+      { ...sanitized, doctorEmail, hospitalEmail, syncedAt: new Date().toISOString(), updatedAt: serverTimestamp() },
+      { merge: true }
+    );
     return true;
-  } catch (err: any) {
-    console.warn('[Firestore] Surgery sync notice:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.WRITE, `scheduled_surgeries/${surg.id}`);
     return false;
   }
 }
@@ -406,46 +569,22 @@ export async function testFirestoreConnection(): Promise<{
   }
 
   try {
-    const probeRef = doc(db, '_system_health', 'probe');
-    await setDoc(
-      probeRef,
-      {
-        ping: true,
-        timestamp: new Date().toISOString(),
-        client: 'smart-health-management',
-      },
-      { merge: true }
-    );
+    await getDocs(collection(db, 'users'));
     return {
       connected: true,
       permissionGranted: true,
       projectId: firebaseConfig.projectId,
     };
   } catch (err: any) {
-    const isPermissionDenied =
-      err.code === 'permission-denied' ||
-      (err.message && err.message.toLowerCase().includes('permission'));
     return {
       connected: true,
       permissionGranted: false,
-      error: isPermissionDenied
-        ? 'Missing or insufficient permissions: Firestore security rules are locked (allow read, write: if false;)'
-        : err.message,
+      error: err?.message,
       projectId: firebaseConfig.projectId,
     };
   }
 }
 
-/**
- * Syncs all current in-memory ecosystem records into Cloud Firestore.
- * User requirement: When clean reset is run and live data pushed, stale records must not persist.
- * Storing data across:
- * - Admin
- * - Hospitals
- * - Patients
- * - Doctor
- * and central collections.
- */
 export async function syncEntireEcosystemToFirestore(
   snapshot: any,
   pruneOrphans: boolean = true
@@ -460,17 +599,6 @@ export async function syncEntireEcosystemToFirestore(
     return { success: false, syncedCount: 0, error: 'Cloud Firestore is not initialized' };
   }
 
-  // Probe Firestore rules permission first
-  const testRes = await testFirestoreConnection();
-  if (!testRes.permissionGranted) {
-    return {
-      success: false,
-      syncedCount: 0,
-      permissionDenied: true,
-      error: 'PERMISSION_DENIED: Cloud Firestore security rules in your Firebase Console are currently blocking writes. In the Rules tab, update to allow read, write: if true; and click Publish.',
-    };
-  }
-
   let count = 0;
   const details: Record<string, number> = {
     users: 0,
@@ -482,6 +610,7 @@ export async function syncEntireEcosystemToFirestore(
     emergencies: 0,
     prescriptions: 0,
     iotReadings: 0,
+    driverReadings: 0,
     patientRequests: 0,
     doctorLeaves: 0,
     items: 0,
@@ -492,6 +621,7 @@ export async function syncEntireEcosystemToFirestore(
     const validUserIds = new Set<string>();
 
     if (snapshot.users && Array.isArray(snapshot.users)) {
+      indexUsersForFirestoreSync(snapshot.users);
       for (const u of snapshot.users) {
         validUserIds.add(u.id);
         if (await syncUserToFirestore(u)) {
@@ -505,19 +635,8 @@ export async function syncEntireEcosystemToFirestore(
       }
     }
 
-    // If pruneOrphans is enabled, delete any documents in Firestore collections that are no longer in snapshot
     if (pruneOrphans) {
-      const collectionsToCheck = [
-        'users',
-        'Admin',
-        'admins',
-        'Hospitals',
-        'hospitals',
-        'Patients',
-        'patients',
-        'Doctor',
-        'doctors',
-      ];
+      const collectionsToCheck = ['users'];
       for (const cName of collectionsToCheck) {
         try {
           const snap = await getDocs(collection(db, cName));
@@ -526,8 +645,8 @@ export async function syncEntireEcosystemToFirestore(
               await deleteDoc(doc(db, cName, docItem.id));
             }
           }
-        } catch (e: any) {
-          console.warn(`[Firestore] Prune check notice for ${cName}:`, e.message);
+        } catch (e: unknown) {
+          reportFirestoreDiagnostic(e, OperationType.LIST, cName);
         }
       }
     }
@@ -551,6 +670,11 @@ export async function syncEntireEcosystemToFirestore(
     if (snapshot.iotReadings && Array.isArray(snapshot.iotReadings)) {
       for (const r of snapshot.iotReadings) {
         if (await syncIoTReadingToFirestore(r)) { count++; details.iotReadings++; }
+      }
+    }
+    if (snapshot.driverReadings && Array.isArray(snapshot.driverReadings)) {
+      for (const d of snapshot.driverReadings) {
+        if (await syncDriverReadingToFirestore(d)) { count++; details.driverReadings++; }
       }
     }
     const reqList = snapshot.patientRequests || snapshot.patientDoctorRequests;
@@ -593,6 +717,7 @@ export async function syncAllUsersToFirestore(users: User[]): Promise<{ success:
     return { success: false, count: 0, error: 'Cloud Firestore is not initialized' };
   }
 
+  indexUsersForFirestoreSync(users);
   let successCount = 0;
   try {
     for (const u of users) {
@@ -613,9 +738,11 @@ export async function fetchUsersFromFirestore(): Promise<any[]> {
   try {
     const usersCol = collection(db, 'users');
     const snapshot = await getDocs(usersCol);
-    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch (err: any) {
-    console.warn('[Firestore] Error reading users:', err.message);
+    const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    indexUsersForFirestoreSync(docs);
+    return docs;
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.LIST, 'users');
     return [];
   }
 }
@@ -629,8 +756,8 @@ export async function fetchDocumentsFromFirestore(): Promise<any[]> {
     const docsCol = collection(db, 'documents');
     const snapshot = await getDocs(docsCol);
     return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch (err: any) {
-    console.warn('[Firestore] Error reading documents:', err.message);
+  } catch (err: unknown) {
+    reportFirestoreDiagnostic(err, OperationType.LIST, 'documents');
     return [];
   }
 }

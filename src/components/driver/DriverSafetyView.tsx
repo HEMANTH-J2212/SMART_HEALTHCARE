@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { DriverSafetyReading } from '../../types';
 import { api } from '../../services/api';
+import { subscribeToEcosystemSync, mergeLiveRecordsById } from '../../services/realtimeSync';
 
 export const DriverSafetyView: React.FC = () => {
   const { user } = useAuth();
@@ -55,7 +56,35 @@ export const DriverSafetyView: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [driverId]);
+    const unsub = subscribeToEcosystemSync({
+      topics: ['driver', 'emergencies'],
+      firestoreCollections: ['driver_readings', 'emergency_alerts'],
+      userContext: user,
+      pollIntervalMs: 8000,
+      onFirestoreSnapshot: (colName, docs) => {
+        if (colName === 'driver_readings' && docs.length > 0) {
+          const myReadings = (docs as DriverSafetyReading[]).filter(
+            (r) => !r.driverId || r.driverId === driverId
+          );
+          if (myReadings.length > 0) {
+            setHistory((prev) => {
+              const merged = mergeLiveRecordsById(
+                prev,
+                myReadings,
+                (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+              );
+              if (merged.length > 0) setCurrentResult(merged[0]);
+              return merged;
+            });
+          }
+        }
+      },
+      onSync: () => {
+        void loadData();
+      },
+    });
+    return () => unsub();
+  }, [driverId, user?.email]);
 
   const handleTransmitTelemetry = async (scenario?: 'normal' | 'drowsy' | 'critical') => {
     setIsSimulating(true);

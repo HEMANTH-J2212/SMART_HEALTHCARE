@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Smart Health Management and Accident Prevention Ecosystem Social Share Card">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#091526" />
+      <stop offset="55%" stop-color="#0f2942" />
+      <stop offset="100%" stop-color="#0b3b3c" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14b8a6" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="630" fill="url(#bgGrad)" />
+
+  <!-- Subtle clinical grid lines -->
+  <g stroke="#ffffff" stroke-opacity="0.06" stroke-width="1">
+    <line x1="0" y1="120" x2="1200" y2="120" />
+    <line x1="0" y1="240" x2="1200" y2="240" />
+    <line x1="0" y1="360" x2="1200" y2="360" />
+    <line x1="0" y1="480" x2="1200" y2="480" />
+    <line x1="200" y1="0" x2="200" y2="630" />
+    <line x1="600" y1="0" x2="600" y2="630" />
+    <line x1="1000" y1="0" x2="1000" y2="630" />
+  </g>
+
+  <!-- Main Card Frame -->
+  <rect x="64" y="60" width="1072" height="510" rx="20" fill="#0f172a" fill-opacity="0.72" stroke="#2dd4bf" stroke-opacity="0.35" stroke-width="2" />
+
+  <!-- Brand Icon Badge -->
+  <rect x="116" y="112" width="76" height="76" rx="16" fill="#0f766e" stroke="#5eead4" stroke-width="2" />
+  <path d="M132 150 H144 L150 132 L158 168 L165 144 L170 150 H178" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Domain Kicker -->
+  <text x="212" y="142" fill="#5eead4" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="20" font-weight="800" letter-spacing="1.5">
+    SHM-SYSTEMS.ORG • CLINICAL HEALTHCARE &amp; TRAUMA NETWORK
+  </text>
+  <text x="212" y="172" fill="#cbd5e1" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="18" font-weight="600">
+    NMC-Verified Telemedicine • Wearable IoT Telemetry • Road Accident Prevention
+  </text>
+
+  <!-- Primary Headline -->
+  <text x="116" y="268" fill="#ffffff" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="48" font-weight="800">
+    Smart Health Management &amp;
+  </text>
+  <text x="116" y="330" fill="#ffffff" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="48" font-weight="800">
+    Accident Prevention Ecosystem
+  </text>
+
+  <!-- ECG Pulse Line -->
+  <path d="M116 382 H380 L405 340 L430 420 L455 360 L475 395 L495 382 H1084" fill="none" stroke="url(#accentGrad)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Bottom Feature Pillars -->
+  <rect x="116" y="425" width="295" height="96" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+  <text x="140" y="462" fill="#5eead4" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="18" font-weight="800">
+    24x7 IoT Vital Telemetry
+  </text>
+  <text x="140" y="492" fill="#e2e8f0" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="500">
+    Heart Rate, SpO2, BP &amp; ECG Alerts
+  </text>
+
+  <rect x="436" y="425" width="315" height="96" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+  <text x="460" y="462" fill="#38bdf8" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="18" font-weight="800">
+    Verified Hospital &amp; Doctor OPD
+  </text>
+  <text x="460" y="492" fill="#e2e8f0" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="500">
+    Live ICU Beds &amp; Video Consultations
+  </text>
+
+  <rect x="776" y="425" width="308" height="96" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1.5" />
+  <text x="800" y="462" fill="#fda4af" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="18" font-weight="800">
+    Emergency SOS: 1-800-555-9111
+  </text>
+  <text x="800" y="492" fill="#e2e8f0" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="500">
+    Driver Safety &amp; GPS Trauma Dispatch
+  </text>
+</svg>

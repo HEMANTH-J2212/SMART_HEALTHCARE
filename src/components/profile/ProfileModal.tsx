@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   User as UserIcon,
@@ -18,10 +18,13 @@ import {
   AlertTriangle,
   CreditCard,
   MapPin,
-  FileBadge
+  FileBadge,
+  Camera,
+  Upload
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { MEDICAL_SPECIALIZATIONS } from '../../types';
+import { compressImageFileToDataUrl } from '../../utils/userProfileSync';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -45,6 +48,60 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const handleProfilePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please select a valid image file (JPG, PNG, or WEBP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg('Profile photo must be smaller than 5 MB.');
+      return;
+    }
+    setUploadingPhoto(true);
+    setErrorMsg(null);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 512, 0.82);
+      if (dataUrl) {
+        setAvatarUrl(dataUrl);
+        const photoPayload: any = { avatarUrl: dataUrl };
+        if (user.role === 'hospital') {
+          photoPayload.hospitalProfile = {
+            ...user.hospitalProfile,
+            logoUrl: dataUrl,
+          };
+        }
+        await updateProfile(photoPayload);
+        setSuccessMsg(
+          user.role === 'hospital'
+            ? 'Hospital logo & profile photo updated immediately across your banner and portal!'
+            : 'Profile picture uploaded and updated across your account!'
+        );
+        setTimeout(() => setSuccessMsg(null), 4000);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to save profile picture.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleRemoveProfilePhoto = async () => {
+    if (!user) return;
+    const defaultAvatar = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name || user.name)}`;
+    setAvatarUrl(defaultAvatar);
+    try {
+      await updateProfile({ avatarUrl: defaultAvatar });
+      setSuccessMsg('Profile photo reset to default initials avatar.');
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } catch {
+      // ignore
+    }
+  };
 
   // Patient profile fields
   const [patientGovtIdType, setPatientGovtIdType] = useState(user?.patientProfile?.govtIdType || 'Aadhar Card');
@@ -199,9 +256,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           bio: docBio,
         };
       } else if (user.role === 'hospital') {
+        const finalHospName = (hospName || name || user.hospitalProfile?.hospitalName || user.name).trim();
+        payload.name = finalHospName;
         payload.hospitalProfile = {
           ...user.hospitalProfile,
-          hospitalName: hospName,
+          hospitalName: finalHospName,
+          logoUrl: avatarUrl || user.hospitalProfile?.logoUrl || user.avatarUrl,
           licenseNumber: hospLicense,
           accreditation: hospAccreditation,
           emergencyHotline: hospHotline,
@@ -236,14 +296,31 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
       <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-100 overflow-hidden my-6 animate-in fade-in zoom-in-95">
         
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <img
-              src={user.avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(user.name)}`}
-              alt={user.name}
-              className="w-12 h-12 rounded-xl object-cover border border-slate-200"
-            />
+        {/* Header with Interactive Profile Picture Uploader */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-3.5">
+            <div className="relative group">
+              <img
+                src={avatarUrl || user.avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(user.name)}`}
+                alt={user.name}
+                className="w-14 h-14 rounded-2xl object-cover border-2 border-teal-500/40 shadow-xs"
+              />
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                title="Upload new profile photo"
+                className="absolute -bottom-1 -right-1 p-1.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white shadow-md cursor-pointer transition-transform hover:scale-105"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/jpg"
+                onChange={handleProfilePhotoFileChange}
+                className="hidden"
+              />
+            </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900">{user.name}</h3>
@@ -257,6 +334,26 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-500 font-mono">{user.email}</p>
+              <div className="flex items-center gap-2 mt-1.5">
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={uploadingPhoto}
+                  className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-900 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3 text-teal-700" />
+                  <span>{uploadingPhoto ? 'Uploading...' : 'Upload Profile Photo'}</span>
+                </button>
+                {avatarUrl && !avatarUrl.includes('api.dicebear.com') && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveProfilePhoto}
+                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Reset Photo
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -324,14 +421,48 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           {/* TAB 1: PROFILE FORM */}
           {activeTab === 'profile' && (
             <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
+              {/* Dedicated Profile Photo Upload Box inside Form */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={avatarUrl || user.avatarUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(user.name)}`}
+                    alt={user.name}
+                    className="w-12 h-12 rounded-xl object-cover border border-slate-300 bg-white shrink-0"
+                  />
+                  <div>
+                    <span className="font-bold text-slate-900 block">Profile Picture / Identification Photo</span>
+                    <span className="text-[11px] text-slate-500">
+                      Upload a clear photo (JPG, PNG, WEBP up to 5 MB) from your phone or computer.
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={uploadingPhoto}
+                  className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{uploadingPhoto ? 'Uploading...' : 'Choose Photo'}</span>
+                </button>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Full Legal Name</label>
+                  <label className="block text-slate-700 font-semibold mb-1">
+                    {user.role === 'hospital' ? 'Hospital Name (Displayed on Banner)' : 'Full Legal Name'}
+                  </label>
                   <input
                     type="text"
                     required
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setName(val);
+                      if (user.role === 'hospital') {
+                        setHospName(val);
+                      }
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                   />
                 </div>
@@ -603,7 +734,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       <input
                         type="text"
                         value={hospName}
-                        onChange={(e) => setHospName(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setHospName(val);
+                          setName(val);
+                        }}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"
                       />
                     </div>

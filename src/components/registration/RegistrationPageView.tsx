@@ -40,7 +40,8 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
-  Pill
+  Pill,
+  Upload
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -48,10 +49,13 @@ import { User, UserDocument, MEDICAL_SPECIALIZATIONS } from '../../types';
 import { signInWithGooglePopup, getFirebaseAuthorizedDomainsConsoleUrl } from '../../services/firebaseAuth';
 import { matchSpecialization } from '../../utils/specializationMatcher';
 import { syncUserToFirestore } from '../../services/firestoreSync';
+import { validateFileUploadSecurity } from '../../utils/security';
+import { PublicFormCaptcha } from '../common/LegalAndSecurityPages';
 import { INDIA_STATES, INDIA_DISTRICTS, fetchIndiaPincodeDetails } from '../../utils/indiaLocations';
 import { LocationMapModal, LocationSelectedData, loadGoogleMapsScript } from '../common/LocationMapModal';
 import { SearchableCountrySelect } from '../common/SearchableCountrySelect';
 import { LegalTermsModal } from '../common/LegalTermsModal';
+import { compressImageFileToDataUrl } from '../../utils/userProfileSync';
 
 export const INDIAN_LANGUAGES = [
   'English',
@@ -195,8 +199,10 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
 
   // Legal Terms & Privacy Modal
   const [isLegalModalOpen, setIsLegalModalOpen] = useState(false);
-  const [legalModalTab, setLegalModalTab] = useState<'agreement' | 'privacy'>('agreement');
-  const [inPageLegalTab, setInPageLegalTab] = useState<'agreement' | 'privacy'>('agreement');
+  const [legalModalTab, setLegalModalTab] = useState<'agreement' | 'privacy' | 'both'>('both');
+  const [inPageLegalTab, setInPageLegalTab] = useState<'agreement' | 'privacy' | 'both'>('both');
+  const [agreedToCustomerAgreement, setAgreedToCustomerAgreement] = useState(false);
+  const [agreedToPrivacyNotice, setAgreedToPrivacyNotice] = useState(false);
 
   const handleFileUpload = (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -205,6 +211,14 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // Control #16: Check file upload types & 5 MB size limit
+    const check = validateFileUploadSecurity(file);
+    if (!check.valid) {
+      setError(check.error || 'Invalid file type or size.');
+      e.target.value = '';
+      return;
+    }
 
     if (file.type.startsWith('image/')) {
       const reader = new FileReader();
@@ -266,18 +280,21 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   // Step 2: 'otp' (verify 6-digit OTP sent to email)
   // Step 3: 'form' (fill in complete profile details once email authenticated)
   const [registrationStep, setRegistrationStep] = useState<'auth' | 'otp' | 'form'>(
-    isEmbedded ? 'form' : (initialGoogleAccount?.email ? 'form' : 'auth')
+    isEmbedded ? 'form' : 'auth'
   );
   const [inputEmail, setInputEmail] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [resendingOtp, setResendingOtp] = useState(false);
+  const [regCaptchaVerified, setRegCaptchaVerified] = useState(false);
+  const [regCaptchaErrorTriggered, setRegCaptchaErrorTriggered] = useState(false);
 
   // Common User Credentials
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [profilePhotoFile, setProfilePhotoFile] = useState<{ name: string; type: string; dataUrl: string; size: string } | null>(null);
 
   // Synchronize role and preselected values if embedded or props change
   useEffect(() => {
@@ -293,7 +310,8 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
       setEmail(initialGoogleAccount.email);
       setInputEmail(initialGoogleAccount.email);
       if (initialGoogleAccount.name) setName(initialGoogleAccount.name);
-      setRegistrationStep('form');
+      // Require agreeing to both full-page agreements and entering the security verification code before accessing the form
+      setRegistrationStep('auth');
     } else if (isEmbedded) {
       setRegistrationStep('form');
     } else {
@@ -912,13 +930,23 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   const selectedDocHospital = availableHospitals.find((h) => h.id === docSelectedHospitalId);
   const selectedPatHospital = availableHospitals.find((h) => h.id === patSelectedHospitalId);
 
-  // User types email in the AWS-style sign up box and clicks Continue
+  // User types email in the sign up box and clicks Continue with Email
   const handleContinueWithEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputEmail || !inputEmail.includes('@')) {
-      setError('Please provide a valid email address.');
+      setError('Please enter a valid email address before continuing.');
       return;
     }
+    if (!agreedToCustomerAgreement || !agreedToPrivacyNotice) {
+      setError('Please open each document in its separate full page, scroll throughout the entire page, and agree to both the Healthcare Customer Agreement and the Patient & Provider Privacy Notice before signing up.');
+      return;
+    }
+    if (!regCaptchaVerified) {
+      setRegCaptchaErrorTriggered(true);
+      setError('The Security Verification CAPTCHA code you entered is wrong or incomplete. Please enter the exact letters shown in the verification box.');
+      return;
+    }
+    setRegCaptchaErrorTriggered(false);
     const normalized = inputEmail.trim().toLowerCase();
     setSendingOtp(true);
     setError(null);
@@ -1030,10 +1058,27 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
     }
   };
 
-  // User clicks "Sign up with Google": directly opens Google account chooser popup (accounts.google.com/v3/signin/accountchooser)
+  // User clicks "Sign up with Google": requires both agreements scrolled & accepted + security verification code
   const handleGoogleSignUpClick = async () => {
+    if (!agreedToCustomerAgreement || !agreedToPrivacyNotice) {
+      setError('Please open both the Healthcare Customer Agreement and the Patient & Provider Privacy Notice in their separate full-page views, scroll throughout each entire page, and agree to both before signing up.');
+      return;
+    }
+    if (!regCaptchaVerified) {
+      setRegCaptchaErrorTriggered(true);
+      setError('Please enter the Security Verification letters code shown below before signing up with Google.');
+      return;
+    }
+    setRegCaptchaErrorTriggered(false);
     setError(null);
     setUnauthorizedDomainInfo(null);
+
+    // If a Google account was already chosen from the sign-in chooser, send the 6-digit security verification code immediately
+    if (linkedGoogleAccount?.email) {
+      await handleGoogleAccountSelected(linkedGoogleAccount.email, linkedGoogleAccount.name);
+      return;
+    }
+
     setGoogleLoading(true);
     try {
       const cred = await signInWithGooglePopup();
@@ -1064,11 +1109,12 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
     }
   };
 
-  // When user selects an account from Google modal
+  // When user selects an account from Google modal: dispatch 6-digit security verification code and transition to OTP step
   const handleGoogleAccountSelected = async (googleEmail: string, googleName: string) => {
-    setLinkedGoogleAccount({ email: googleEmail, name: googleName });
-    setEmail(googleEmail);
-    setInputEmail(googleEmail);
+    const normalizedEmail = googleEmail.trim().toLowerCase();
+    setLinkedGoogleAccount({ email: normalizedEmail, name: googleName });
+    setEmail(normalizedEmail);
+    setInputEmail(normalizedEmail);
     if (!name || name.trim() === '') {
       setName(googleName);
     }
@@ -1079,17 +1125,26 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
 
     // Enforce Unique Email Constraint: If account already exists in the database, show popup!
     try {
-      const check = await api.checkEmail(googleEmail);
+      const check = await api.checkEmail(normalizedEmail);
       if (check.exists && check.user) {
-        showExistingAccountPopup(check.user, googleEmail);
+        showExistingAccountPopup(check.user, normalizedEmail);
         return;
       }
     } catch {
-      // Proceed to registration form
+      // Proceed to security code dispatch
     }
 
-    // Neatly open the registration portal for new user!
-    setRegistrationStep('form');
+    // Dispatch 6-digit security verification code to the chosen Google email and open Stage 2 clearly
+    setSendingOtp(true);
+    try {
+      await api.sendOtp(normalizedEmail);
+      setOtpInput('');
+      setRegistrationStep('otp');
+    } catch (err: any) {
+      setError(err.message || 'Failed to send 6-digit security verification code to your Google email.');
+    } finally {
+      setSendingOtp(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1160,12 +1215,18 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
     setLoading(true);
 
     try {
+      const resolvedAvatar =
+        selectedRole === 'hospital'
+          ? (hospLogoFile?.dataUrl || profilePhotoFile?.dataUrl || undefined)
+          : (profilePhotoFile?.dataUrl || undefined);
+
       const payload: any = {
         name: selectedRole === 'hospital' ? (hospName.trim() || name.trim()) : name.trim(),
         email: email.trim().toLowerCase(),
         phone: phone.trim() || '+91 98765 00000',
         role: selectedRole,
-        avatarUrl: selectedRole === 'hospital' && hospLogoFile ? hospLogoFile.dataUrl : undefined,
+        authMethod: linkedGoogleAccount ? 'google' : 'manual',
+        avatarUrl: resolvedAvatar,
       };
 
       if (selectedRole === 'hospital') {
@@ -1232,7 +1293,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
           pollutionControlLicenseNo: hospPcbLicenseNo.trim(),
           pollutionControlDocUrl: hospPcbFile?.dataUrl,
           pollutionControlValidity: hospPcbValidity.trim(),
-          logoUrl: hospLogoFile ? hospLogoFile.dataUrl : undefined,
+          logoUrl: hospLogoFile?.dataUrl || profilePhotoFile?.dataUrl || undefined,
         };
       } else if (selectedRole === 'doctor') {
         const targetHospital = availableHospitals.find((h) => h.id === docSelectedHospitalId);
@@ -1558,11 +1619,12 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       
-      {/* Top Hero Banner */}
-      <div className="bg-gradient-to-r from-teal-900 via-slate-900 to-indigo-950 rounded-2xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      {/* Top Frosted Glass Hero Banner */}
+      <div className="glass-dark-panel rounded-3xl p-6 sm:p-8 text-white shadow-2xl relative overflow-hidden border border-white/25">
+        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-teal-300/70 to-transparent" />
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-teal-500/20 border border-teal-400/30 rounded-full text-xs font-semibold text-teal-200 mb-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-teal-300 mb-2">
               <HeartPulse className="w-4 h-4 text-teal-300" />
               <span>
                 {selectedRole === 'hospital'
@@ -1573,14 +1635,24 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              {selectedRole === 'hospital'
-                ? 'Hospital Facility Registration & Onboarding'
-                : selectedRole === 'doctor'
-                ? 'Doctor & Medical Specialist Registration'
-                : 'Patient Health Profile & Biometrics Registration'}
-            </h1>
-            <p className="text-teal-100/80 text-xs sm:text-sm max-w-2xl mt-2 leading-relaxed">
+            {isEmbedded ? (
+              <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-balance">
+                {selectedRole === 'hospital'
+                  ? 'Hospital Facility Registration & Onboarding'
+                  : selectedRole === 'doctor'
+                  ? 'Doctor & Medical Specialist Registration'
+                  : 'Patient Health Profile & Biometrics Registration'}
+              </h2>
+            ) : (
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-balance">
+                {selectedRole === 'hospital'
+                  ? 'Hospital Facility Registration & Onboarding'
+                  : selectedRole === 'doctor'
+                  ? 'Doctor & Medical Specialist Registration'
+                  : 'Patient Health Profile & Biometrics Registration'}
+              </h1>
+            )}
+            <p className="text-teal-100/85 text-xs sm:text-sm max-w-2xl mt-2 leading-relaxed">
               {selectedRole === 'hospital'
                 ? 'Complete official hospital registration with bed capacities, emergency trauma capabilities, clinical establishment licenses, fire safety, pollution board NOCs, and administrative credentials.'
                 : selectedRole === 'doctor'
@@ -1593,7 +1665,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="px-4 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-white text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer shrink-0 self-start sm:self-center shadow-xs"
+              className="px-4 py-2.5 bg-white/15 hover:bg-white/25 backdrop-blur-xl border border-white/30 rounded-xl text-white text-xs font-bold transition-colors flex items-center gap-2 cursor-pointer shrink-0 self-start sm:self-center shadow-xs"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Dashboard</span>
@@ -1601,47 +1673,45 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
           )}
         </div>
 
-        {/* Decorative background glow */}
-        <div className="absolute right-0 top-0 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div className="absolute right-0 top-0 w-96 h-96 bg-teal-400/15 rounded-full blur-3xl pointer-events-none" />
       </div>
 
-      {/* Role Selection Tabs (Shown on standalone registration page or unlocked role views) */}
+      {/* Frosted Glass Role Selection Bar */}
       {!lockRole && (
-        <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
-          <div className="mb-2 px-2 flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-              Choose What You Want To Register:
+        <div className="glass-card p-4 rounded-3xl">
+          <div className="mb-3 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+            <span className="text-xs font-bold text-slate-800 tracking-wide">
+              Select Registration Portal Type
             </span>
-            <span className="text-[11px] text-slate-500 font-semibold">
-              {registrationStep === 'auth' ? 'Step 1 of 2 • Sign Up or Authenticate' : registrationStep === 'otp' ? 'Step 2 of 2 • Verify Email Code' : 'Step 2 of 2 • Complete Detailed Profile'}
+            <span className="text-[11px] text-slate-500 font-semibold font-mono">
+              {registrationStep === 'auth' ? 'Step 01 / 02 · Authenticate' : registrationStep === 'otp' ? 'Step 02 / 02 · Verify Email Code' : 'Step 02 / 02 · Complete Detailed Profile'}
             </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            
             {/* Hospital Registration Tab */}
             <button
               type="button"
               onClick={() => handleRoleChange('hospital')}
-              className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 backdrop-blur-xl ${
                 selectedRole === 'hospital'
-                  ? 'border-amber-600 bg-amber-50/70 text-amber-950 ring-2 ring-amber-500/20 shadow-xs'
-                  : 'border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50'
+                  ? 'border-amber-500/80 bg-amber-500/15 text-amber-950 ring-2 ring-amber-500/20 shadow-sm'
+                  : 'border-white/80 bg-white/55 hover:bg-white/80 text-slate-700'
               }`}
             >
               <div className={`p-2.5 rounded-xl shrink-0 ${
-                selectedRole === 'hospital' ? 'bg-amber-600 text-white' : 'bg-amber-100 text-amber-700'
+                selectedRole === 'hospital' ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-100/80 text-amber-700'
               }`}>
                 <Building2 className="w-5 h-5" />
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <p className="text-sm font-bold">Hospital Facility</p>
                   {selectedRole === 'hospital' && (
-                    <span className="text-[10px] bg-amber-200 text-amber-900 font-black px-1.5 py-0.2 rounded-full">ACTIVE</span>
+                    <span className="text-[10px] text-amber-800 font-black">· SELECTED</span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   Establishments, bed infrastructure, emergency trauma centers & department accreditation.
                 </p>
               </div>
@@ -1651,25 +1721,25 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
             <button
               type="button"
               onClick={() => handleRoleChange('doctor')}
-              className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 backdrop-blur-xl ${
                 selectedRole === 'doctor'
-                  ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950 ring-2 ring-indigo-500/20 shadow-xs'
-                  : 'border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50'
+                  ? 'border-indigo-500/80 bg-indigo-500/15 text-indigo-950 ring-2 ring-indigo-500/20 shadow-sm'
+                  : 'border-white/80 bg-white/55 hover:bg-white/80 text-slate-700'
               }`}
             >
               <div className={`p-2.5 rounded-xl shrink-0 ${
-                selectedRole === 'doctor' ? 'bg-indigo-600 text-white' : 'bg-indigo-100 text-indigo-700'
+                selectedRole === 'doctor' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-indigo-100/80 text-indigo-700'
               }`}>
                 <Stethoscope className="w-5 h-5" />
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <p className="text-sm font-bold">Doctor / Physician</p>
                   {selectedRole === 'doctor' && (
-                    <span className="text-[10px] bg-indigo-200 text-indigo-900 font-black px-1.5 py-0.2 rounded-full">ACTIVE</span>
+                    <span className="text-[10px] text-indigo-800 font-black">· SELECTED</span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   Clinical practitioners, medical license verification & hospital department affiliation.
                 </p>
               </div>
@@ -1679,37 +1749,36 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
             <button
               type="button"
               onClick={() => handleRoleChange('patient')}
-              className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-3.5 ${
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3.5 backdrop-blur-xl ${
                 selectedRole === 'patient'
-                  ? 'border-teal-600 bg-teal-50/70 text-teal-950 ring-2 ring-teal-500/20 shadow-xs'
-                  : 'border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50'
+                  ? 'border-teal-500/80 bg-teal-500/15 text-teal-950 ring-2 ring-teal-500/20 shadow-sm'
+                  : 'border-white/80 bg-white/55 hover:bg-white/80 text-slate-700'
               }`}
             >
               <div className={`p-2.5 rounded-xl shrink-0 ${
-                selectedRole === 'patient' ? 'bg-teal-600 text-white' : 'bg-teal-100 text-teal-700'
+                selectedRole === 'patient' ? 'bg-teal-600 text-white shadow-xs' : 'bg-teal-100/80 text-teal-700'
               }`}>
                 <UserIcon className="w-5 h-5" />
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <p className="text-sm font-bold">Patient / Individual</p>
                   {selectedRole === 'patient' && (
-                    <span className="text-[10px] bg-teal-200 text-teal-900 font-black px-1.5 py-0.2 rounded-full">ACTIVE</span>
+                    <span className="text-[10px] text-teal-800 font-black">· SELECTED</span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   Govt ID, health biometrics, IoT vital telemetry & personal health profile.
                 </p>
               </div>
             </button>
-
           </div>
         </div>
       )}
 
       {/* Success Notification */}
       {successMessage && (
-        <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-2xl text-emerald-900 text-xs flex items-center justify-between gap-3 animate-in fade-in">
+        <div className="p-4 bg-emerald-500/15 backdrop-blur-xl border border-emerald-400/60 rounded-2xl text-emerald-950 text-xs flex items-center justify-between gap-3 animate-in fade-in">
           <div className="flex items-center gap-2.5">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <span className="font-semibold">{successMessage}</span>
@@ -1725,39 +1794,227 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
         </div>
       )}
 
-      {/* Error Notification (Only shown during initial auth step; form field errors show directly at each box) */}
+      {/* Error Notification */}
       {error && registrationStep !== 'form' && (
-        <div className="p-4 bg-rose-50 border border-rose-300 rounded-2xl text-rose-900 text-xs flex items-center gap-2.5 animate-in fade-in">
+        <div className="p-4 bg-rose-500/15 backdrop-blur-xl border border-rose-400/60 rounded-2xl text-rose-950 text-xs flex items-center gap-2.5 animate-in fade-in">
           <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
           <span className="font-semibold">{error}</span>
         </div>
       )}
 
-      {/* STAGE 1: AWS-STYLE SIGN UP CARD (SCREENSHOT 1) */}
+      {/* STAGE 1: FROSTED GLASS SIGN UP CARD */}
       {registrationStep === 'auth' && (
-        <div className="max-w-md mx-auto bg-white rounded-3xl border border-slate-200 shadow-xl p-8 sm:p-10 space-y-6">
+        <div className="max-w-md mx-auto glass-card rounded-3xl p-8 sm:p-10 space-y-6">
           <div className="space-y-1">
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              Sign up for AI Virtual Care
+              Sign up for SmartHealth
             </h2>
-            <p className="text-xs text-slate-500">
-              Registering as <strong className="text-slate-800 uppercase font-bold">{selectedRole}</strong>
+            <p className="text-xs text-slate-600">
+              Registering as <strong className="text-slate-900 uppercase font-bold">{selectedRole}</strong>
             </p>
           </div>
 
-          {/* 1. Google Sign-Up Button */}
-          <div className="space-y-2 pt-2">
+          {/* Selected Google Account Banner (if chosen via Google Account Chooser) */}
+          {linkedGoogleAccount?.email && (
+            <div className="p-3.5 bg-teal-50 border border-teal-300 rounded-xl flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0" />
+                <div className="truncate">
+                  <div className="font-extrabold text-teal-950">Google Account Selected</div>
+                  <div className="font-mono text-[11px] text-teal-800 truncate">{linkedGoogleAccount.email}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkedGoogleAccount(null);
+                  setInputEmail('');
+                  setEmail('');
+                }}
+                className="text-[11px] font-bold text-slate-600 hover:text-rose-700 underline shrink-0 cursor-pointer"
+              >
+                Change
+              </button>
+            </div>
+          )}
+
+          {/* STEP A: Healthcare Customer Agreement & Privacy Notice (Separate Full-Page Scroll-to-Agree Required) */}
+          <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 space-y-3 text-left shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+              <div>
+                <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-teal-700" />
+                  <span>1. Mandatory Legal Agreements (Full-Page Review)</span>
+                </span>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Open each document in its separate page, scroll throughout the entire page to the bottom, and agree to both before signing up.
+                </p>
+              </div>
+            </div>
+
+            {/* Separate Full-Page Document Launch Buttons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setInPageLegalTab('agreement');
+                  setLegalModalTab('agreement');
+                  setIsLegalModalOpen(true);
+                }}
+                className={`py-2.5 px-3 rounded-lg text-xs font-extrabold border transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                  agreedToCustomerAgreement
+                    ? 'bg-emerald-50 text-emerald-950 border-emerald-500 shadow-2xs'
+                    : 'bg-white text-slate-900 border-slate-300 hover:border-teal-700 hover:bg-teal-50/40'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  {agreedToCustomerAgreement ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <FileText className="w-4 h-4 text-teal-700 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {agreedToCustomerAgreement ? 'Agreement Accepted' : 'Open Customer Agreement'}
+                  </span>
+                </span>
+                <ExternalLink className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setInPageLegalTab('privacy');
+                  setLegalModalTab('privacy');
+                  setIsLegalModalOpen(true);
+                }}
+                className={`py-2.5 px-3 rounded-lg text-xs font-extrabold border transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                  agreedToPrivacyNotice
+                    ? 'bg-emerald-50 text-emerald-950 border-emerald-500 shadow-2xs'
+                    : 'bg-white text-slate-900 border-slate-300 hover:border-teal-700 hover:bg-teal-50/40'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  {agreedToPrivacyNotice ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-teal-700 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {agreedToPrivacyNotice ? 'Privacy Notice Accepted' : 'Open Privacy Notice'}
+                  </span>
+                </span>
+                <ExternalLink className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              </button>
+            </div>
+
+            {/* Mandatory Checkboxes (Enforces opening & scrolling through each separate full-page document) */}
+            <div className="space-y-2 pt-2 border-t border-slate-200">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none text-xs text-slate-800 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={agreedToCustomerAgreement}
+                  onChange={(e) => {
+                    if (!agreedToCustomerAgreement && e.target.checked) {
+                      setLegalModalTab('agreement');
+                      setIsLegalModalOpen(true);
+                    } else {
+                      setAgreedToCustomerAgreement(false);
+                    }
+                  }}
+                  className="mt-0.5 w-4 h-4 accent-teal-700 rounded cursor-pointer shrink-0"
+                />
+                <span>
+                  I have scrolled through and agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalModalTab('agreement');
+                      setIsLegalModalOpen(true);
+                    }}
+                    className="font-extrabold text-teal-800 hover:text-teal-950 underline cursor-pointer"
+                  >
+                    Healthcare Customer Agreement (Open Separate Page)
+                  </button>
+                  . *
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer select-none text-xs text-slate-800 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={agreedToPrivacyNotice}
+                  onChange={(e) => {
+                    if (!agreedToPrivacyNotice && e.target.checked) {
+                      setLegalModalTab('privacy');
+                      setIsLegalModalOpen(true);
+                    } else {
+                      setAgreedToPrivacyNotice(false);
+                    }
+                  }}
+                  className="mt-0.5 w-4 h-4 accent-teal-700 rounded cursor-pointer shrink-0"
+                />
+                <span>
+                  I have scrolled through and agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalModalTab('privacy');
+                      setIsLegalModalOpen(true);
+                    }}
+                    className="font-extrabold text-teal-800 hover:text-teal-950 underline cursor-pointer"
+                  >
+                    Patient & Provider Privacy Notice (Open Separate Page)
+                  </button>
+                  . *
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* STEP B: Security Verification Code (Applies to both Google Sign-Up and Email Sign-Up) */}
+          <div className="space-y-1.5">
+            <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+              <Key className="w-3.5 h-3.5 text-teal-700" />
+              <span>2. Security Verification Code (Required for Google & Email Sign-Up)</span>
+            </div>
+            <PublicFormCaptcha
+              verified={regCaptchaVerified}
+              showError={regCaptchaErrorTriggered}
+              onVerifiedChange={(v) => {
+                setRegCaptchaVerified(v);
+                if (v) {
+                  setRegCaptchaErrorTriggered(false);
+                  setError(null);
+                }
+              }}
+            />
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="p-3 bg-rose-50 border border-rose-300 rounded-lg text-rose-900 text-xs font-bold flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* STEP C: Sign up with Google Button */}
+          <div className="space-y-2 pt-1">
             <button
               type="button"
               onClick={handleGoogleSignUpClick}
-              disabled={googleLoading}
-              className="w-full py-3.5 px-4 bg-white hover:bg-slate-50 border-2 border-slate-300 hover:border-slate-400 rounded-2xl text-xs font-bold text-slate-800 shadow-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+              disabled={googleLoading || sendingOtp}
+              className="w-full py-3.5 px-4 bg-white hover:bg-slate-50 border-2 border-slate-300 hover:border-teal-700 rounded-xl text-xs font-extrabold text-slate-900 shadow-xs transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
               title="Sign up with Google"
             >
-              {googleLoading ? (
+              {googleLoading || (sendingOtp && linkedGoogleAccount) ? (
                 <>
-                  <Loader2 className="w-5 h-5 animate-spin text-slate-700" />
-                  <span>Connecting to Google Accounts...</span>
+                  <Loader2 className="w-5 h-5 animate-spin text-teal-700" />
+                  <span>Sending Security Verification Code to Google Account...</span>
                 </>
               ) : (
                 <>
@@ -1767,12 +2024,16 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                     <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"/>
                     <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
                   </svg>
-                  <span>Sign up with Google</span>
+                  <span>
+                    {linkedGoogleAccount?.email
+                      ? `Verify & Continue with ${linkedGoogleAccount.email}`
+                      : 'Sign up with Google'}
+                  </span>
                 </>
               )}
             </button>
-            <p className="text-[11px] text-slate-500 text-center">
-              Continue securely with your Google account
+            <p className="text-[11px] text-slate-600 text-center">
+              Requires agreement to both full-page documents and security verification code
             </p>
 
             {unauthorizedDomainInfo && (
@@ -1782,7 +2043,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                   <span>Authorize Live Domain in Firebase Console</span>
                 </div>
                 <p className="text-[11px] text-amber-800 leading-relaxed">
-                  To open the official Google Account Chooser popup on your published website, add this domain under{' '}
+                  To open the official Google Account Chooser popup on your published website or local LAN IP, add this domain under{' '}
                   <strong>Authentication &gt; Settings &gt; Authorized domains</strong>:
                 </p>
                 <div className="flex items-center justify-between gap-2 bg-white border border-amber-300 rounded-xl px-3 py-2">
@@ -1811,143 +2072,75 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                   <span>Open Firebase Auth Settings</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
+                <div className="pt-2 border-t border-amber-200 space-y-2">
+                  <p className="text-[11px] font-bold text-teal-950">
+                    Or Verify Your Google Email Directly via Server (Works on Local Laptop Wi-Fi &amp; Cloud Run):
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="email"
+                      value={inputEmail}
+                      onChange={(e) => setInputEmail(e.target.value)}
+                      placeholder="your.account@gmail.com"
+                      className="flex-1 px-3 py-1.5 bg-white border border-teal-300 rounded-lg text-xs font-mono text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={!inputEmail.includes('@') || sendingOtp}
+                      onClick={() =>
+                        handleGoogleAccountSelected(
+                          inputEmail.trim().toLowerCase(),
+                          inputEmail.trim().split('@')[0]
+                        )
+                      }
+                      className="px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold rounded-lg cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      Send 6-Digit Code
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
 
           {/* OR Divider */}
-          <div className="relative my-4 text-center">
+          <div className="relative my-3 text-center">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-slate-200"></div>
             </div>
-            <span className="relative bg-white px-3 text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-              or register with email
+            <span className="relative bg-white px-3 text-[11px] font-bold text-slate-500 uppercase tracking-widest">
+              or sign up with new email
             </span>
           </div>
 
-          {/* Email input form */}
-          <form onSubmit={handleContinueWithEmail} className="space-y-4 pt-1">
+          {/* STEP D: Email input form */}
+          <form onSubmit={handleContinueWithEmail} noValidate className="space-y-3 pt-1">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Official Email
+              <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                Official Email Address
               </label>
               <input
                 type="email"
                 required
                 value={inputEmail}
-                onChange={(e) => setInputEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-slate-900 focus:bg-white outline-none font-mono text-slate-800 transition-all font-semibold"
+                onChange={(e) => {
+                  setInputEmail(e.target.value);
+                  setError(null);
+                }}
+                placeholder="name@shm-systems.org"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-teal-700 focus:bg-white outline-none font-mono text-slate-900 transition-all font-semibold"
               />
             </div>
 
             <button
               type="submit"
-              disabled={sendingOtp || !inputEmail}
-              className="w-full py-3 px-4 bg-slate-900 hover:bg-black disabled:bg-slate-300 text-white font-bold rounded-xl text-xs shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              disabled={sendingOtp}
+              className="w-full py-3 px-4 bg-teal-800 hover:bg-teal-900 disabled:bg-slate-400 text-white font-extrabold rounded-lg text-xs shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>{sendingOtp ? 'Sending OTP code...' : 'Continue with Email'}</span>
+              <span>{sendingOtp ? 'Sending Verification Code...' : 'Continue with Email'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
-
-          {/* Healthcare Customer Agreement & Privacy Notice Detailed Matter */}
-          <div className="pt-2 bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 text-left shadow-2xs">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-teal-700" />
-                <span>Healthcare Compliance & Regulatory Matter</span>
-              </span>
-              <span className="text-[10px] bg-teal-100 text-teal-800 font-bold px-2 py-0.5 rounded-full border border-teal-200">
-                DISHA & ABDM
-              </span>
-            </div>
-
-            {/* In-page Matter Tabs */}
-            <div className="flex rounded-xl bg-slate-200/80 p-1 gap-1 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => setInPageLegalTab('agreement')}
-                className={`flex-1 py-1.5 px-2 rounded-lg transition-all text-center cursor-pointer ${
-                  inPageLegalTab === 'agreement'
-                    ? 'bg-white text-teal-950 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Customer Agreement Matter
-              </button>
-              <button
-                type="button"
-                onClick={() => setInPageLegalTab('privacy')}
-                className={`flex-1 py-1.5 px-2 rounded-lg transition-all text-center cursor-pointer ${
-                  inPageLegalTab === 'privacy'
-                    ? 'bg-white text-teal-950 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Privacy Notice Matter
-              </button>
-            </div>
-
-            {/* Matter Content */}
-            <div className="text-[11px] text-slate-700 space-y-2 max-h-48 overflow-y-auto pr-1 leading-relaxed bg-white p-3 rounded-xl border border-slate-200">
-              {inPageLegalTab === 'agreement' ? (
-                <div className="space-y-2">
-                  <div className="font-bold text-teal-950 text-xs border-b border-teal-100 pb-1">
-                    Official Master Healthcare Customer Agreement (Key Provisions)
-                  </div>
-                  <p>
-                    <strong>1. Digital Clinical Platform:</strong> AI Virtual Care provides continuous biometric telemetry, digital prescriptions, OPD appointment management, and emergency response routing compliant with the National Medical Commission (NMC) Telemedicine Practice Guidelines and IT Act 2000.
-                  </p>
-                  <p>
-                    <strong>2. Statutory Medical Licenses:</strong> All clinical practitioners and medical centers warrant active registration under the Indian Clinical Establishments Act and respective State Medical Councils.
-                  </p>
-                  <p>
-                    <strong>3. Emergency Telemetry & SOS Protocol:</strong> Real-time IoT alerts and SOS coordinates are instantly transmitted to designated contacts and nearest verified emergency facilities. In acute emergencies, dial national 108 / 112 services.
-                  </p>
-                  <p>
-                    <strong>4. Pricing & Transparent OPD Economics:</strong> Consultation fees and diagnostic testing charges are published transparently with zero concealed fees.
-                  </p>
-                  <p>
-                    <strong>5. Ayushman Bharat (ABDM) Integration:</strong> User explicit consent authorizes encrypted sharing of longitudinal health records under the ABDM framework.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="font-bold text-teal-950 text-xs border-b border-teal-100 pb-1">
-                    Patient & Provider Privacy Notice (Key Governance)
-                  </div>
-                  <p>
-                    <strong>1. Clinical Data Governance:</strong> Protected health data (vital signs, SpO2, heart rate, lab results) is managed under strict Digital Information Security in Healthcare Act (DISHA) and ISO/IEC 27001 standards.
-                  </p>
-                  <p>
-                    <strong>2. Zero Commercial Sale of Health Data:</strong> AI Virtual Care strictly NEVER sells, leases, or provides user medical records or biometric streams to advertisers or third-party marketing companies.
-                  </p>
-                  <p>
-                    <strong>3. End-to-End Cryptographic Security:</strong> All medical data is secured with AES-256 encryption at rest and TLS 1.3 encryption in transit with strict role-based access controls.
-                  </p>
-                  <p>
-                    <strong>4. Patient Privacy Rights:</strong> Users hold unconditional rights to inspect, download standard clinical dumps (JSON/PDF), revoke consent, and request permanent profile deletion.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between text-[11px] pt-1">
-              <span className="text-slate-500">Need complete statutory details?</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setLegalModalTab(inPageLegalTab);
-                  setIsLegalModalOpen(true);
-                }}
-                className="font-bold text-teal-800 hover:text-teal-950 underline cursor-pointer flex items-center gap-1"
-              >
-                <span>Open Full Legal Modal</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
 
           <div className="pt-2 text-center border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <span>Already have an account?</span>
@@ -1964,7 +2157,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
         </div>
       )}
 
-      {/* STAGE 2: OTP VERIFICATION CARD (Sent from aivirtualcare@gmail.com) */}
+      {/* STAGE 2: OTP VERIFICATION CARD (Required for both Google Sign-Up & Email Sign-Up) */}
       {registrationStep === 'otp' && (
         <div className="max-w-md mx-auto bg-white rounded-3xl border border-slate-200 shadow-xl p-8 space-y-5">
           <div>
@@ -1974,27 +2167,45 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
               className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 mb-2 cursor-pointer font-bold"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to email entry</span>
+              <span>Back to sign-up verification</span>
             </button>
             <h2 className="text-xl font-bold text-slate-900">
-              Verify your email address
+              Enter Security Verification Code
             </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              A 6-digit security code was automatically sent to <span className="font-mono font-bold text-slate-800">{email}</span>.
+            <p className="text-xs text-slate-600 mt-1">
+              {linkedGoogleAccount?.email ? (
+                <>
+                  Google account <span className="font-mono font-bold text-teal-900">{linkedGoogleAccount.email}</span> selected. Please enter the 6-digit security verification code sent to your inbox to complete verification.
+                </>
+              ) : (
+                <>
+                  A 6-digit security verification code was automatically sent to <span className="font-mono font-bold text-slate-800">{email}</span>.
+                </>
+              )}
             </p>
           </div>
 
-          {/* Real Email Check Notice (Code is sent to user inbox, never exposed on screen) */}
+          {error && (
+            <div
+              role="alert"
+              className="p-3 bg-rose-50 border border-rose-300 rounded-lg text-rose-900 text-xs font-bold flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Real Email Check Notice */}
           <div className="p-4 bg-teal-50 border border-teal-200 rounded-2xl text-xs space-y-2 text-slate-700">
             <div className="flex items-center gap-2 text-teal-800 font-bold">
               <Mail className="w-4 h-4 text-teal-700" />
-              <span>Verification email sent</span>
+              <span>6-Digit Security Verification Code Sent</span>
             </div>
             <p className="text-[12px] text-slate-700 leading-relaxed">
-              We have sent a 6-digit one-time passkey to <strong className="text-slate-900 font-mono">{email}</strong>.
+              We have sent a 6-digit security verification code to <strong className="text-slate-900 font-mono">{email}</strong>.
             </p>
-            <p className="text-[11px] text-slate-500 italic">
-              Please open your email inbox (and check Spam folder if needed) and enter the 6-digit code below to proceed.
+            <p className="text-[11px] text-slate-600">
+              Please open your email inbox (and check Spam folder if needed) and enter the 6-digit security code clearly below to proceed.
             </p>
           </div>
 
@@ -2086,6 +2297,55 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
               <p className="text-[11px] text-slate-500">
                 Fill in the verified facility, licensing, and clinical records below.
               </p>
+            </div>
+          </div>
+
+          {/* Universal Profile Picture / Photo Upload Box (For Patients, Doctors & All Users) */}
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <img
+                src={
+                  profilePhotoFile?.dataUrl ||
+                  (selectedRole === 'hospital' && hospLogoFile?.dataUrl) ||
+                  `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name || email || selectedRole)}`
+                }
+                alt="Profile Preview"
+                className="w-14 h-14 rounded-2xl object-cover border-2 border-teal-500/40 bg-white shadow-2xs shrink-0"
+              />
+              <div>
+                <span className="text-xs font-extrabold text-slate-900 block">
+                  Upload Profile Picture / Photo
+                </span>
+                <span className="text-[11px] text-slate-600 block mt-0.5">
+                  Upload your photo (JPG, PNG, or WEBP up to 5 MB) from your smartphone, tablet, or computer.
+                </span>
+                {profilePhotoFile && (
+                  <span className="inline-block mt-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                    ✓ {profilePhotoFile.name} ({profilePhotoFile.size})
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <label className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{profilePhotoFile ? 'Change Photo' : 'Upload Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/jpg"
+                  onChange={(e) => handleFileUpload(e, setProfilePhotoFile, 'Profile Photo')}
+                  className="hidden"
+                />
+              </label>
+              {profilePhotoFile && (
+                <button
+                  type="button"
+                  onClick={() => setProfilePhotoFile(null)}
+                  className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 border border-slate-300 text-slate-600 hover:text-rose-700 text-xs font-bold cursor-pointer"
+                >
+                  Remove
+                </button>
+              )}
             </div>
           </div>
 
@@ -3257,16 +3517,36 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => {
-                      handleFileUpload(e, setHospLogoFile, 'hospital_logo');
-                      clearFieldError('hospLogoFile');
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const compressed = await compressImageFileToDataUrl(file, 512, 0.82);
+                        setHospLogoFile({
+                          name: file.name,
+                          type: file.type || 'image/png',
+                          dataUrl: compressed,
+                          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+                        });
+                        clearFieldError('hospLogoFile');
+                      } catch {
+                        handleFileUpload(e, setHospLogoFile, 'hospital_logo');
+                        clearFieldError('hospLogoFile');
+                      }
                     }}
                     className="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-semibold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
                   />
                   {hospLogoFile && (
-                    <span className="text-[10px] text-teal-700 font-semibold block truncate">
-                      ✓ {hospLogoFile.name} ({hospLogoFile.size})
-                    </span>
+                    <div className="flex items-center gap-2.5 pt-1">
+                      <img
+                        src={hospLogoFile.dataUrl}
+                        alt="Hospital Logo Preview"
+                        className="w-11 h-11 rounded-lg object-cover border border-amber-300 bg-white p-0.5 shrink-0"
+                      />
+                      <span className="text-[10px] text-teal-700 font-semibold block truncate">
+                        ✓ {hospLogoFile.name} ({hospLogoFile.size}) — Ready for Hospital Banner
+                      </span>
+                    </div>
                   )}
                   {renderFieldError('hospLogoFile')}
                 </div>
@@ -4082,7 +4362,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                     setEmail(e.target.value);
                     clearFieldError('email');
                   }}
-                  placeholder="alex.johnson@example.com"
+                  placeholder="arundhati.rao@shm-systems.org"
                   className={`w-full px-3.5 py-2.5 bg-slate-50 border rounded-xl text-xs focus:ring-2 focus:bg-white outline-none font-mono text-slate-800 ${
                     fieldErrors['email']
                       ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/20'
@@ -4851,6 +5131,71 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
           </div>
         )}
 
+        {/* Healthcare Customer Agreement & Privacy Notice Confirmation */}
+        <div className="mt-6 p-4 bg-slate-50 border border-slate-300 rounded-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-teal-700" />
+              <span>Healthcare Customer Agreement & Privacy Notice</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalModalTab('agreement');
+                  setIsLegalModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-teal-900 border border-slate-300 cursor-pointer flex items-center gap-1.5 shadow-2xs"
+              >
+                <FileText className="w-3.5 h-3.5 text-teal-700" />
+                <span>View Customer Agreement</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalModalTab('privacy');
+                  setIsLegalModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-teal-900 border border-slate-300 cursor-pointer flex items-center gap-1.5 shadow-2xs"
+              >
+                <Lock className="w-3.5 h-3.5 text-teal-700" />
+                <span>View Privacy Notice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalModalTab('both');
+                  setIsLegalModalOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-teal-800 hover:bg-teal-900 text-white cursor-pointer"
+              >
+                Open Both Documents
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200">
+            <label className="flex items-start gap-2 cursor-pointer select-none text-xs text-slate-800 font-semibold">
+              <input
+                type="checkbox"
+                checked={agreedToCustomerAgreement}
+                onChange={(e) => setAgreedToCustomerAgreement(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-teal-700 rounded cursor-pointer shrink-0"
+              />
+              <span>I agree to the Healthcare Customer Agreement *</span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer select-none text-xs text-slate-800 font-semibold">
+              <input
+                type="checkbox"
+                checked={agreedToPrivacyNotice}
+                onChange={(e) => setAgreedToPrivacyNotice(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-teal-700 rounded cursor-pointer shrink-0"
+              />
+              <span>I agree to the Patient & Provider Privacy Notice *</span>
+            </label>
+          </div>
+        </div>
+
         {/* Submit Actions */}
         <div className="pt-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -5060,11 +5405,26 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
         initialPincode={mapTargetRole === 'hospital' ? hospPincode : patPincode}
       />
 
-      {/* Healthcare Customer Agreement & Privacy Notice Modal */}
+      {/* Healthcare Customer Agreement & Privacy Notice Full-Page Separate Reader */}
       <LegalTermsModal
         isOpen={isLegalModalOpen}
         onClose={() => setIsLegalModalOpen(false)}
         initialTab={legalModalTab}
+        agreedToCustomerAgreement={agreedToCustomerAgreement}
+        agreedToPrivacyNotice={agreedToPrivacyNotice}
+        onAcceptAgreement={() => {
+          setAgreedToCustomerAgreement(true);
+          if (agreedToPrivacyNotice) setError(null);
+        }}
+        onAcceptPrivacy={() => {
+          setAgreedToPrivacyNotice(true);
+          if (agreedToCustomerAgreement) setError(null);
+        }}
+        onAcceptBoth={() => {
+          setAgreedToCustomerAgreement(true);
+          setAgreedToPrivacyNotice(true);
+          setError(null);
+        }}
       />
     </div>
   );

@@ -52,7 +52,8 @@ import {
   Phone,
   Award,
   FileCheck,
-  Video
+  Video,
+  Camera
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -78,6 +79,8 @@ import { matchSpecialization, SPECIALIZATION_RULES } from '../../utils/specializ
 import { generateHealthPassportPdf } from '../../utils/healthPassportPdf';
 import { EmergencyVitalFloatingAlert } from './EmergencyVitalFloatingAlert';
 import { VirtualVisitSuite, CompletedConsultationAuditRecord } from './VirtualVisitSuite';
+import { syncEmergencyToFirestore } from '../../services/firestoreSync';
+import { broadcastEcosystemChange, subscribeToEcosystemSync, mergeLiveRecordsById } from '../../services/realtimeSync';
 
 // Flexible Specialization & Medical Keyword Dictionary
 // User requirement: A patient cannot type exact specialization. If they search for 'heart diseases' it should redirect to cardiology and like that.
@@ -161,9 +164,32 @@ function resolveSpecializationFromText(text: string): string | null {
 }
 
 export const PatientDashboard: React.FC = () => {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, updateProfile } = useAuth();
   const patientId = user?.id || 'pat-1';
   const patientProfile = user?.patientProfile;
+  const patientPhotoInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingPatientPhoto, setUploadingPatientPhoto] = useState(false);
+
+  const handlePatientPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) return;
+    setUploadingPatientPhoto(true);
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const dataUrl = String(ev.target?.result || '');
+      if (dataUrl) {
+        try {
+          await updateProfile({ avatarUrl: dataUrl });
+        } catch {
+          // ignore
+        }
+      }
+      setUploadingPatientPhoto(false);
+    };
+    reader.onerror = () => setUploadingPatientPhoto(false);
+    reader.readAsDataURL(file);
+  };
 
   const [activeTab, setActiveTab] = useState<'overview' | 'morning_check' | 'doctors' | 'assistant' | 'appointments' | 'virtual_visit' | 'consultation_history' | 'prescriptions' | 'emergency_contacts' | 'emergency_log'>('overview');
   const [urgentVirtualVisitReason, setUrgentVirtualVisitReason] = useState<string | null>(null);
@@ -563,7 +589,103 @@ export const PatientDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [patientId]);
+    const unsub = subscribeToEcosystemSync({
+      topics: ['users', 'emergencies', 'appointments', 'prescriptions', 'approvals', 'vitals', 'profile'],
+      firestoreCollections: [
+        'appointments',
+        'emergency_alerts',
+        'prescriptions',
+        'patient_requests',
+        'iot_readings',
+        'users',
+        'healthcare_items',
+      ],
+      userContext: user,
+      pollIntervalMs: 8000,
+      onFirestoreSnapshot: (colName, docs) => {
+        if (colName === 'appointments' && docs.length > 0) {
+          const myApts = (docs as Appointment[]).filter((a) => !a.patientId || a.patientId === patientId);
+          if (myApts.length > 0) {
+            setAppointments((prev) => mergeLiveRecordsById(prev, myApts));
+          }
+        } else if (colName === 'emergency_alerts' && docs.length > 0) {
+          const myAlerts = (docs as EmergencyAlert[]).filter(
+            (a) => !a.patientId || a.patientId === patientId
+          );
+          if (myAlerts.length > 0) {
+            setEmergencyAlertsHistory((prev) =>
+              mergeLiveRecordsById(
+                prev,
+                myAlerts,
+                (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+              )
+            );
+          }
+        } else if (colName === 'prescriptions' && docs.length > 0) {
+          const myRx = (docs as Prescription[]).filter((rx) => !rx.patientId || rx.patientId === patientId);
+          if (myRx.length > 0) {
+            setPrescriptions((prev) => mergeLiveRecordsById(prev, myRx));
+          }
+        } else if (colName === 'patient_requests' && docs.length > 0) {
+          const myReqs = docs.filter((r: any) => !r.patientId || r.patientId === patientId);
+          if (myReqs.length > 0) {
+            setPatientRequests((prev) => mergeLiveRecordsById(prev, myReqs));
+          }
+        } else if (colName === 'iot_readings' && docs.length > 0) {
+          const myReadings = (docs as IoTReading[]).filter(
+            (r) => !r.patientId || r.patientId === patientId
+          );
+          if (myReadings.length > 0) {
+            setReadings((prev) =>
+              mergeLiveRecordsById(
+                prev,
+                myReadings,
+                (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+              )
+            );
+          }
+        } else if (colName === 'users' && docs.length > 0) {
+          const liveDocs = (docs as User[]).filter(
+            (u) => u.role === 'doctor' && u.status === 'active'
+          );
+          if (liveDocs.length > 0) {
+            setDoctorsList((prev) => mergeLiveRecordsById(prev, liveDocs));
+          }
+          const liveHosps = (docs as User[]).filter(
+            (u) =>
+              u.role === 'hospital' &&
+              (u.status === 'active' || u.hospitalProfile?.verificationStatus === 'verified')
+          );
+          if (liveHosps.length > 0) {
+            setHospitalsList((prev) => mergeLiveRecordsById(prev, liveHosps));
+          }
+        } else if (colName === 'healthcare_items' && docs.length > 0) {
+          setItemsList((prev) => mergeLiveRecordsById(prev, docs as HealthcareItem[]));
+        }
+      },
+      onSync: (topic, detail) => {
+        if (topic === 'profile') {
+          void refreshUser();
+        }
+        if (topic === 'emergencies' && detail && detail.id && (!detail.patientId || detail.patientId === patientId)) {
+          setEmergencyAlertsHistory((prev) => {
+            const exists = prev.some((a) => a.id === detail.id);
+            return exists
+              ? prev.map((a) => (a.id === detail.id ? { ...a, ...detail } : a))
+              : [detail, ...prev];
+          });
+        }
+        void loadData();
+      },
+    });
+    return () => unsub();
+  }, [patientId, user?.email]);
+
+  const handleManualPatientRefresh = async () => {
+    await Promise.all([refreshUser(), loadData()]);
+    setNotification('✅ Patient portal, vitals, appointments, and emergency SOS log refreshed!');
+    setTimeout(() => setNotification(null), 3500);
+  };
 
   const latestReading = readings[0];
 
@@ -673,11 +795,16 @@ export const PatientDashboard: React.FC = () => {
         targetHospitalId: hospitalId,
       });
 
+      if (res.alert) {
+        setEmergencyAlertsHistory((prev) => [res.alert, ...prev.filter((a) => a.id !== res.alert.id)]);
+        void syncEmergencyToFirestore(res.alert);
+        broadcastEcosystemChange('emergencies', res.alert);
+      }
       setSosSent(true);
       const targetHospName = res.alert?.targetHospitalName || 'Emergency Center';
-      setNotification(`🚨 Emergency SOS dispatched directly to ${targetHospName} ER with your live location!`);
+      setNotification(`🚨 Emergency SOS dispatched directly to ${targetHospName} ER with your live location! Track status in Emergency & SOS Log.`);
       setTimeout(() => setNotification(null), 8000);
-      loadData();
+      void loadData();
     } catch (err: any) {
       setNotification('❌ Emergency dispatch failed: ' + (err.message || 'Error'));
       setTimeout(() => setNotification(null), 5000);
@@ -1132,19 +1259,57 @@ export const PatientDashboard: React.FC = () => {
   return (
     <div className="space-y-6">
       
-      {/* Good Morning / Health Routine Greeting Banner */}
+      {/* Good Morning / Health Routine Greeting Banner (Entry animations removed per user requirement + Direct Profile Photo Upload) */}
       <div className="bg-gradient-to-r from-teal-800 via-teal-900 to-slate-900 rounded-2xl p-6 text-white shadow-md relative overflow-hidden">
+        <input
+          ref={patientPhotoInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/jpg"
+          onChange={handlePatientPhotoUpload}
+          className="hidden"
+        />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/20 border border-amber-300/30 rounded-full text-xs font-semibold text-amber-200 mb-2">
-              <Sun className="w-3.5 h-3.5 text-amber-300 animate-spin" /> Good Morning, {user?.name || 'Patient'}!
+          <div className="flex items-start sm:items-center gap-4">
+            <div className="relative shrink-0">
+              <img
+                src={
+                  user?.avatarUrl ||
+                  `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(user?.name || 'Patient')}`
+                }
+                alt={user?.name || 'Patient'}
+                className="w-16 h-16 rounded-2xl object-cover border-2 border-teal-300/60 bg-slate-800 shadow-md"
+              />
+              <button
+                type="button"
+                onClick={() => patientPhotoInputRef.current?.click()}
+                title="Upload or Change Profile Picture"
+                className="absolute -bottom-1.5 -right-1.5 p-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
             </div>
-            <h1 className="text-2xl font-black tracking-tight">
-              Daily Health Routine & Connected IoT Care
-            </h1>
-            <p className="text-teal-100/80 text-xs max-w-2xl mt-1">
-              Please complete your morning health check with the company IoT kit. Readings stream into Gemini AI for early cardiovascular & metabolic risk mitigation.
-            </p>
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-400/20 border border-amber-300/30 rounded-lg text-xs font-semibold text-amber-200">
+                  <Sun className="w-3.5 h-3.5 text-amber-300" /> Good Morning, {user?.name || 'Patient'}!
+                </div>
+                <button
+                  type="button"
+                  onClick={() => patientPhotoInputRef.current?.click()}
+                  disabled={uploadingPatientPhoto}
+                  className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Camera className="w-3 h-3 text-amber-300" />
+                  <span>{uploadingPatientPhoto ? 'Uploading...' : 'Upload Profile Photo'}</span>
+                </button>
+              </div>
+              <h1 className="text-2xl font-black tracking-tight">
+                Daily Health Routine & Connected IoT Care
+              </h1>
+              <p className="text-teal-100/80 text-xs max-w-2xl mt-1">
+                Please complete your morning health check with the company IoT kit. Readings stream into clinical telemetry for early cardiovascular &amp; metabolic risk mitigation.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1161,7 +1326,7 @@ export const PatientDashboard: React.FC = () => {
               onClick={() => setActiveTab('morning_check')}
               className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 active:bg-amber-500 text-teal-950 font-black rounded-xl text-xs shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
             >
-              <HeartPulse className="w-4 h-4 text-teal-900 animate-pulse" />
+              <HeartPulse className="w-4 h-4 text-teal-900" />
               <span>Perform Morning Check</span>
             </button>
 
@@ -1181,8 +1346,47 @@ export const PatientDashboard: React.FC = () => {
               <ShieldAlert className="w-4 h-4" />
               <span>{sosLoading ? 'Dispatching...' : 'SOS Emergency'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleManualPatientRefresh}
+              disabled={loading}
+              className="px-3.5 py-2.5 bg-white/15 hover:bg-white/25 border border-white/25 text-white font-bold rounded-xl text-xs shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Refresh live vitals, appointments, and emergency alerts"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
           </div>
         </div>
+
+        {/* Live Active Emergency SOS Alert Banner on Patient Page */}
+        {emergencyAlertsHistory.filter((a) => a.status !== 'resolved').length > 0 && (
+          <div className="mt-4 p-3.5 bg-rose-600/95 border border-rose-300/60 rounded-xl text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
+            <div className="flex items-start gap-2.5 text-xs">
+              <Siren className="w-5 h-5 text-amber-200 shrink-0 mt-0.5 animate-pulse" />
+              <div>
+                <p className="font-black text-sm">
+                  🚨 Active Emergency SOS Alert Dispatched ({emergencyAlertsHistory.filter((a) => a.status !== 'resolved').length})
+                </p>
+                <p className="text-rose-100 mt-0.5">
+                  Latest: <strong>{emergencyAlertsHistory[0]?.targetHospitalName || 'Emergency Center'}</strong> — Status:{' '}
+                  <span className="uppercase font-black bg-white/20 px-1.5 py-0.5 rounded">
+                    {emergencyAlertsHistory[0]?.status || 'dispatched'}
+                  </span>{' '}
+                  • {emergencyAlertsHistory[0]?.location || 'Live GPS transmitted'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('emergency_log')}
+              className="px-3.5 py-2 bg-white text-rose-700 hover:bg-rose-50 font-black rounded-lg text-xs shrink-0 cursor-pointer"
+            >
+              View Emergency Log
+            </button>
+          </div>
+        )}
 
         {/* Global Ecosystem Search Bar */}
         <div className="mt-5 pt-4 border-t border-teal-700/60 flex flex-col md:flex-row items-stretch md:items-center gap-3">

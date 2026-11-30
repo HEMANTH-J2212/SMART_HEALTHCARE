@@ -40,13 +40,24 @@ import { User, EmergencyAlert, DoctorTransferRequest, DoctorLeaveRequest, MEDICA
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { INDIA_STATES, INDIA_DISTRICTS, fetchIndiaPincodeDetails } from '../../utils/indiaLocations';
-import { syncUserToFirestore } from '../../services/firestoreSync';
+import { syncUserToFirestore, syncEmergencyToFirestore } from '../../services/firestoreSync';
 import { RegistrationPageView } from '../registration/RegistrationPageView';
+import {
+  compressImageFileToDataUrl,
+  getHospitalDisplayLogo,
+  getHospitalDisplayName,
+  collectUserUploadedDocuments,
+} from '../../utils/userProfileSync';
+import { broadcastEcosystemChange, subscribeToEcosystemSync, mergeLiveRecordsById } from '../../services/realtimeSync';
 
 export const HospitalDashboard: React.FC = () => {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, updateProfile } = useAuth();
   const hospitalId = user?.id || '';
   const hospitalProfile = user?.hospitalProfile;
+  const liveHospitalName = getHospitalDisplayName(user) || 'Hospital Center';
+  const liveHospitalLogo =
+    getHospitalDisplayLogo(user) ||
+    'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=160&auto=format&fit=crop&q=80';
 
   const [activeMainTab, setActiveMainTab] = useState<'doctors' | 'lab_tests' | 'leaves' | 'transfers' | 'email_requests' | 'emergencies' | 'settings'>('doctors');
   const [doctors, setDoctors] = useState<User[]>([]);
@@ -268,34 +279,162 @@ export const HospitalDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [hospitalId]);
-
-  const handleDoctorAction = async (doctorId: string, action: 'approve' | 'reject' | 'hold' | 'unhold', reason?: string) => {
-    try {
-      const res = await api.approveDoctor(hospitalId, doctorId, action, reason);
-      let msg = '';
-      if (action === 'approve') {
-        msg = 'Doctor credentials approved! Live Firestore updated. Physician can now consult patients.';
-        if (res.doctor) {
-          try {
-            await syncUserToFirestore(res.doctor);
-          } catch (fsErr) {
-            console.warn('[HospitalDashboard] Firestore doctor sync notice:', fsErr);
+    const unsub = subscribeToEcosystemSync({
+      topics: ['users', 'emergencies', 'appointments', 'approvals', 'profile'],
+      firestoreCollections: ['users', 'emergency_alerts', 'doctor_leaves', 'appointments'],
+      userContext: user,
+      pollIntervalMs: 8000,
+      onFirestoreSnapshot: (colName, docs) => {
+        if (colName === 'users' && docs.length > 0) {
+          const hospitalDocs = (docs as User[]).filter(
+            (u) =>
+              u.role === 'doctor' &&
+              (u.doctorProfile?.hospitalId === hospitalId ||
+                (liveHospitalName &&
+                  u.doctorProfile?.hospitalName?.toLowerCase() === liveHospitalName.toLowerCase()))
+          );
+          if (hospitalDocs.length > 0) {
+            setDoctors((prev) => mergeLiveRecordsById(prev, hospitalDocs));
+          }
+          const selfDoc = (docs as User[]).find((u) => u.id === hospitalId);
+          if (selfDoc && refreshUser) {
+            void refreshUser();
+          }
+        } else if (colName === 'emergency_alerts' && docs.length > 0) {
+          const relevantAlerts = (docs as EmergencyAlert[]).filter(
+            (a) =>
+              !a.targetHospitalId ||
+              a.targetHospitalId === hospitalId ||
+              (liveHospitalName &&
+                a.targetHospitalName?.toLowerCase() === liveHospitalName.toLowerCase())
+          );
+          if (relevantAlerts.length > 0) {
+            setEmergencies((prev) =>
+              mergeLiveRecordsById(
+                prev,
+                relevantAlerts,
+                (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+              )
+            );
+          }
+        } else if (colName === 'doctor_leaves' && docs.length > 0) {
+          const hospitalLeaves = (docs as DoctorLeaveRequest[]).filter(
+            (l) => !l.hospitalId || l.hospitalId === hospitalId
+          );
+          if (hospitalLeaves.length > 0) {
+            setDoctorLeaves((prev) => mergeLiveRecordsById(prev, hospitalLeaves));
           }
         }
+      },
+      onSync: (topic) => {
+        if (topic === 'profile') {
+          void refreshUser();
+        }
+        void loadData();
+      },
+    });
+    return () => unsub();
+  }, [hospitalId, user?.email]);
+
+  // Keep Settings form synchronized whenever user profile changes (e.g. from ProfileModal)
+  useEffect(() => {
+    if (!user) return;
+    const syncedName = getHospitalDisplayName(user);
+    const syncedLogo = getHospitalDisplayLogo(user);
+    if (syncedName) setSettHospName(syncedName);
+    if (syncedLogo) setSettLogoUrl(syncedLogo);
+  }, [user?.name, user?.avatarUrl, user?.hospitalProfile?.hospitalName, user?.hospitalProfile?.logoUrl]);
+
+  const handleManualRefresh = async () => {
+    await Promise.all([refreshUser(), loadData()]);
+    setActionNotice('✅ Hospital portal & live emergency alerts refreshed and synchronized.');
+    setTimeout(() => setActionNotice(null), 3000);
+  };
+
+  const handleUpdateEmergencyStatus = async (alertId: string, status: 'acknowledged' | 'resolved') => {
+    // Immediate optimistic UI update
+    setEmergencies((prev) =>
+      prev.map((a) =>
+        a.id === alertId ? { ...a, status, respondedAt: new Date().toISOString() } : a
+      )
+    );
+    try {
+      const res = await api.updateEmergencyAlertStatus(alertId, status);
+      if (res?.alert) {
+        void syncEmergencyToFirestore(res.alert);
       }
-      else if (action === 'hold') msg = 'Doctor temporarily placed ON HOLD. Activities paused until changes are updated.';
-      else if (action === 'unhold') msg = 'Doctor hold released. Physician activities resumed.';
-      else if (action === 'reject') msg = 'Doctor application rejected.';
-      
-      setActionNotice(msg);
-      setModalAction(null);
-      setReasonInput('');
+      broadcastEcosystemChange('emergencies', res?.alert || { id: alertId, status });
+      setActionNotice(
+        status === 'acknowledged'
+          ? '🚑 Emergency SOS acknowledged! ER team & ambulance dispatch notified.'
+          : '✅ Emergency SOS alert marked as resolved.'
+      );
       setTimeout(() => setActionNotice(null), 4000);
-      loadData();
+      void loadData();
+    } catch (err: any) {
+      setActionNotice('❌ ' + (err.message || 'Failed to update emergency status'));
+      setTimeout(() => setActionNotice(null), 5000);
+      void loadData();
+    }
+  };
+
+  const handleDoctorAction = async (doctorId: string, action: 'approve' | 'reject' | 'hold' | 'unhold', reason?: string) => {
+    // Immediate optimistic UI update so clicking Accept/Approve reflects instantly without waiting for refresh
+    setDoctors((prev) =>
+      prev.map((d) => {
+        if (d.id !== doctorId) return d;
+        const nextApproval =
+          action === 'approve' || action === 'unhold'
+            ? 'approved'
+            : action === 'hold'
+            ? 'on_hold'
+            : 'rejected';
+        const nextStatus =
+          action === 'approve' || action === 'unhold'
+            ? 'active'
+            : action === 'hold'
+            ? 'on_hold'
+            : 'suspended';
+        return {
+          ...d,
+          status: nextStatus as any,
+          doctorProfile: d.doctorProfile
+            ? {
+                ...d.doctorProfile,
+                approvalStatus: nextApproval as any,
+                rejectionReason: action === 'approve' || action === 'unhold' ? undefined : reason || d.doctorProfile.rejectionReason,
+              }
+            : d.doctorProfile,
+        };
+      })
+    );
+    setModalAction(null);
+    setReasonInput('');
+
+    try {
+      const res = await api.approveDoctor(hospitalId, doctorId, action, reason);
+      if (res?.doctor) {
+        setDoctors((prev) => prev.map((d) => (d.id === doctorId ? res.doctor : d)));
+        void syncUserToFirestore(res.doctor);
+      }
+      broadcastEcosystemChange('approvals', { doctorId, action, hospitalId });
+      let msg = '';
+      if (action === 'approve') {
+        msg = '✅ Doctor accepted & approved immediately! Physician can now consult patients.';
+      } else if (action === 'hold') {
+        msg = '⚠️ Doctor placed ON HOLD. Activities paused until changes are updated.';
+      } else if (action === 'unhold') {
+        msg = '✅ Doctor hold released. Physician activities resumed immediately.';
+      } else if (action === 'reject') {
+        msg = '❌ Doctor application rejected.';
+      }
+      setActionNotice(msg);
+      setTimeout(() => setActionNotice(null), 4000);
+      void loadData();
     } catch (err: any) {
       setActionNotice('❌ ' + (err.message || 'Failed to update doctor status'));
       setTimeout(() => setActionNotice(null), 5000);
+      void loadData();
     }
   };
 
@@ -470,10 +609,22 @@ export const HospitalDashboard: React.FC = () => {
           console.warn('[HospitalDashboard] Firestore sync note:', fsErr);
         }
       }
-      setActionNotice('✅ Hospital settings updated and synchronized across all portals!');
+      if (user) {
+        await updateProfile({
+          name: settHospName.trim() || user.name,
+          avatarUrl: settLogoUrl.trim() || user.avatarUrl,
+          hospitalProfile: {
+            ...(res.hospital?.hospitalProfile || user.hospitalProfile || {}),
+            hospitalName: settHospName.trim() || user.name,
+            ...(settLogoUrl.trim() ? { logoUrl: settLogoUrl.trim() } : {}),
+          } as any,
+        });
+      }
+      broadcastEcosystemChange('profile', { hospitalId });
+      setActionNotice('✅ Hospital name, logo & settings updated immediately across banner and all devices!');
       setTimeout(() => setActionNotice(null), 5000);
-      refreshUser();
-      loadData();
+      await refreshUser();
+      void loadData();
     } catch (err: any) {
       setActionNotice('❌ ' + (err.message || 'Failed to save hospital settings'));
       setTimeout(() => setActionNotice(null), 5000);
@@ -544,30 +695,52 @@ export const HospitalDashboard: React.FC = () => {
   };
 
   const handleTransferResponse = async (requestId: string, action: 'accept' | 'reject') => {
+    // Optimistic immediate UI update
+    setTransferRequests((prev) =>
+      prev.map((r) => (r.id === requestId ? { ...r, status: action === 'accept' ? 'accepted' : 'rejected' } : r))
+    );
     try {
       await api.respondDoctorTransfer(hospitalId, requestId, action);
+      broadcastEcosystemChange('approvals', { requestId, action, hospitalId });
       setActionNotice(
         action === 'accept'
-          ? 'Transfer request accepted! Physician is now officially affiliated with your hospital.'
+          ? '✅ Transfer request accepted immediately! Physician is now affiliated with your hospital.'
           : 'Transfer request declined.'
       );
       setTimeout(() => setActionNotice(null), 4000);
-      loadData();
+      void loadData();
     } catch (err: any) {
       setActionNotice('❌ ' + (err.message || 'Failed to respond to transfer'));
       setTimeout(() => setActionNotice(null), 5000);
+      void loadData();
     }
   };
 
   const handleEmailChangeResponse = async (doctorId: string, action: 'approve' | 'reject', notes?: string) => {
+    setDoctors((prev) =>
+      prev.map((d) =>
+        d.id === doctorId && d.doctorProfile
+          ? {
+              ...d,
+              email:
+                action === 'approve' && d.doctorProfile.pendingEmailChange?.newEmail
+                  ? d.doctorProfile.pendingEmailChange.newEmail
+                  : d.email,
+              doctorProfile: { ...d.doctorProfile, pendingEmailChange: undefined },
+            }
+          : d
+      )
+    );
     try {
       const res = await api.approveDoctorEmailChange(hospitalId, doctorId, action, notes);
-      setActionNotice(res.message || (action === 'approve' ? 'Doctor medical email change approved!' : 'Email change request declined.'));
+      broadcastEcosystemChange('approvals', { doctorId, action, hospitalId });
+      setActionNotice(res.message || (action === 'approve' ? '✅ Doctor medical email change approved!' : 'Email change request declined.'));
       setTimeout(() => setActionNotice(null), 5000);
-      loadData();
+      void loadData();
     } catch (err: any) {
       setActionNotice('❌ ' + (err.message || 'Failed to process email change'));
       setTimeout(() => setActionNotice(null), 5000);
+      void loadData();
     }
   };
 
@@ -622,14 +795,19 @@ export const HospitalDashboard: React.FC = () => {
   };
 
   const handleRespondLeave = async (leaveId: string, status: 'approved' | 'rejected') => {
+    setDoctorLeaves((prev) =>
+      prev.map((l) => (l.id === leaveId ? { ...l, status, respondedAt: new Date().toISOString() } : l))
+    );
     try {
       const res = await api.respondDoctorLeave(hospitalId, leaveId, status);
+      broadcastEcosystemChange('approvals', { leaveId, status, hospitalId });
       setActionNotice(`✅ ${res.message}`);
       setTimeout(() => setActionNotice(null), 5000);
-      loadData();
+      void loadData();
     } catch (err: any) {
       setActionNotice('❌ ' + (err.message || 'Failed to update leave status'));
       setTimeout(() => setActionNotice(null), 5000);
+      void loadData();
     }
   };
 
@@ -638,12 +816,24 @@ export const HospitalDashboard: React.FC = () => {
     if (!logoInputUrl.trim()) return;
     setSavingLogo(true);
     try {
-      const res = await api.updateHospitalLogo(hospitalId, logoInputUrl.trim());
-      setActionNotice(`✅ ${res.message}`);
+      const nextLogo = logoInputUrl.trim();
+      const res = await api.updateHospitalLogo(hospitalId, nextLogo);
+      if (user) {
+        await updateProfile({
+          avatarUrl: nextLogo,
+          hospitalProfile: {
+            ...(user.hospitalProfile || {}),
+            logoUrl: nextLogo,
+          } as any,
+        });
+      }
+      setSettLogoUrl(nextLogo);
+      broadcastEcosystemChange('profile', { hospitalId, logoUrl: nextLogo });
+      setActionNotice(`✅ ${res.message || 'Hospital logo updated immediately!'}`);
       setIsLogoModalOpen(false);
       setTimeout(() => setActionNotice(null), 5000);
-      refreshUser();
-      loadData();
+      await refreshUser();
+      void loadData();
     } catch (err: any) {
       setActionNotice('❌ ' + (err.message || 'Failed to update hospital logo'));
       setTimeout(() => setActionNotice(null), 5000);
@@ -688,11 +878,7 @@ export const HospitalDashboard: React.FC = () => {
           <div className="flex items-center gap-4">
             <div className="relative shrink-0">
               <img
-                src={
-                  hospitalProfile?.logoUrl ||
-                  user?.avatarUrl ||
-                  'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?w=160&auto=format&fit=crop&q=80'
-                }
+                src={liveHospitalLogo}
                 alt="Hospital Logo"
                 className="w-16 h-16 rounded-2xl object-cover bg-white p-1 border-2 border-amber-400/40 shadow-md"
               />
@@ -702,7 +888,7 @@ export const HospitalDashboard: React.FC = () => {
                 <Building2 className="w-3.5 h-3.5 text-amber-300" /> Hospital Management Portal
               </div>
               <h1 className="text-2xl font-black tracking-tight">
-                {hospitalProfile?.hospitalName || user?.name || 'Hospital Center'}
+                {liveHospitalName}
               </h1>
               <p className="text-amber-200/80 text-xs max-w-2xl mt-0.5">
                 License: <span className="font-mono text-white font-bold">{hospitalProfile?.licenseNumber || 'HOSP-REG-VERIFIED'}</span> • Accreditation: {hospitalProfile?.accreditation || 'NABH Certified'} • ER Hotline: <span className="font-bold text-white">{hospitalProfile?.emergencyHotline || '1-800-555-9111'}</span>
@@ -710,7 +896,17 @@ export const HospitalDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {emergencies.filter((a) => a.status !== 'resolved').length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveMainTab('emergencies')}
+                className="px-3.5 py-2.5 bg-rose-600 hover:bg-rose-700 border border-rose-400 rounded-xl text-white text-xs font-black flex items-center gap-1.5 shadow-md animate-pulse cursor-pointer"
+              >
+                <PhoneCall className="w-4 h-4" />
+                <span>{emergencies.filter((a) => a.status !== 'resolved').length} Live SOS Alert(s)</span>
+              </button>
+            )}
             <button
               onClick={() => setActiveMainTab('settings')}
               className="px-3.5 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -721,17 +917,17 @@ export const HospitalDashboard: React.FC = () => {
             </button>
             <button
               onClick={() => {
-                setLogoInputUrl(hospitalProfile?.logoUrl || user?.avatarUrl || '');
+                setLogoInputUrl(getHospitalDisplayLogo(user));
                 setIsLogoModalOpen(true);
               }}
               className="px-3.5 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Set or update official hospital logo displayed across hospital and doctors"
+              title="Upload or update official hospital logo"
             >
               <Image className="w-4 h-4 text-amber-300" />
               <span>Update Logo</span>
             </button>
             <button
-              onClick={loadData}
+              onClick={handleManualRefresh}
               disabled={loading}
               className="p-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
@@ -1761,6 +1957,132 @@ export const HospitalDashboard: React.FC = () => {
         </div>
       )}
 
+      {/* ================= TAB 4b: LIVE EMERGENCY SOS & ER ALERTS ================= */}
+      {activeMainTab === 'emergencies' && (
+        <div className="bg-white rounded-2xl border border-rose-200 shadow-xs overflow-hidden">
+          <div className="p-4 bg-rose-50/70 border-b border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-rose-950 flex items-center gap-2">
+                <PhoneCall className="w-4 h-4 text-rose-600" />
+                <span>Live Patient Emergency SOS & ER Dispatch Feed ({emergencies.length})</span>
+              </h3>
+              <p className="text-xs text-rose-800/80 mt-0.5">
+                Real-time emergency SOS alarms triggered by patients (manual SOS button, Voice SOS, or critical IoT vitals). Synchronizes automatically across all connected devices within seconds.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              className="px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Sync Live SOS</span>
+            </button>
+          </div>
+
+          {emergencies.length === 0 ? (
+            <div className="p-12 text-center text-slate-400 text-xs">
+              <PhoneCall className="w-10 h-10 mx-auto mb-2 text-slate-300" />
+              <p className="font-semibold text-slate-700">No emergency SOS alerts currently recorded.</p>
+              <p className="text-[11px] mt-1">
+                The moment any patient triggers Emergency SOS or Voice SOS, the distress alert with live GPS coordinates and vitals will appear right here immediately.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {emergencies.map((alert) => {
+                const isDirectTarget = !alert.targetHospitalId || alert.targetHospitalId === hospitalId;
+                const isResolved = alert.status === 'resolved';
+                const isAcknowledged = alert.status === 'acknowledged';
+
+                return (
+                  <div
+                    key={alert.id}
+                    className={`p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                      !isResolved ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="space-y-2 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                          isResolved
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : isAcknowledged
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-rose-600 text-white animate-pulse'
+                        }`}>
+                          {alert.status?.toUpperCase() || 'ACTIVE'}
+                        </span>
+                        <h4 className="text-sm font-black text-slate-900">
+                          {alert.patientName || 'Emergency Patient'}
+                        </h4>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          isDirectTarget
+                            ? 'bg-indigo-100 text-indigo-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {isDirectTarget ? 'Direct ER Target' : `Network SOS (${alert.targetHospitalName || 'Nearby ER'})`}
+                        </span>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {new Date(alert.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <p className="text-xs font-bold text-rose-900">
+                        {alert.triggerReason || (alert as any).description || 'Patient Emergency SOS Distress Triggered'}
+                      </p>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Patient Phone</span>
+                          <span className="font-mono font-bold text-slate-900">{alert.patientPhone || 'Not provided'}</span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Vital Telemetry</span>
+                          <span className="font-semibold text-rose-800">{alert.vitalSummary || 'SOS Distress Trigger'}</span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Live Location / GPS</span>
+                          <span className="font-semibold text-slate-800 break-words">{alert.location || 'Patient Location'}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {!isAcknowledged && !isResolved && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateEmergencyStatus(alert.id, 'acknowledged')}
+                          className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Acknowledge & Dispatch ER</span>
+                        </button>
+                      )}
+                      {!isResolved && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateEmergencyStatus(alert.id, 'resolved')}
+                          className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>Mark Resolved</span>
+                        </button>
+                      )}
+                      {isResolved && (
+                        <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
+                          ✅ Resolved {alert.respondedAt ? `at ${new Date(alert.respondedAt).toLocaleTimeString()}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ================= TAB 5: HOSPITAL SETTINGS & SECURITY ================= */}
       {activeMainTab === 'settings' && (
         <div className="space-y-6">
@@ -2099,24 +2421,25 @@ export const HospitalDashboard: React.FC = () => {
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        setSettLogoUrl(reader.result as string);
-                      };
-                      reader.readAsDataURL(file);
+                      try {
+                        const compressed = await compressImageFileToDataUrl(file, 512, 0.82);
+                        setSettLogoUrl(compressed);
+                      } catch {
+                        // ignore
+                      }
                     }}
                     className="w-full text-[10px] text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-[10px] file:font-semibold file:bg-amber-100 file:text-amber-800 cursor-pointer"
                   />
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-500 mt-2 mb-1">Or Paste Image URL</label>
+                    <label className="block text-[11px] font-semibold text-slate-500 mt-2 mb-1">Or Paste Image URL (Optional)</label>
                     <input
-                      type="url"
+                      type="text"
                       value={settLogoUrl}
                       onChange={(e) => setSettLogoUrl(e.target.value)}
-                      placeholder="https://..."
+                      placeholder="Uploaded image or https://..."
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono"
                     />
                   </div>
@@ -2424,31 +2747,55 @@ export const HospitalDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Academic & Licensing Credentials */}
-                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                {/* Complete Registration Profile & Licensing Credentials */}
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
                   <span className="text-xs font-bold text-slate-800 uppercase tracking-wide block">
-                    Medical Council Credentials & College History
+                    Complete Registration Profile, Contact & Medical Council Credentials
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                     <div>
+                      <span className="text-slate-400 text-[10px] block">Registered Email:</span>
+                      <strong className="text-slate-800 font-mono break-all">{fullDoctorDetails.doctor.email || 'Not provided'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Contact Phone:</span>
+                      <strong className="text-slate-800 font-mono">{fullDoctorDetails.doctor.phone || 'Not provided'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Medical License & Council:</span>
+                      <strong className="text-slate-800">
+                        {fullDoctorDetails.doctor.doctorProfile?.medicalLicenseNumber || 'N/A'} ({fullDoctorDetails.doctor.doctorProfile?.medicalCouncilName || 'State Council'})
+                      </strong>
+                    </div>
+                    <div>
                       <span className="text-slate-400 text-[10px] block">Degrees & Qualifications:</span>
-                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.qualifications || 'MBBS'}</strong>
+                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.qualifications || fullDoctorDetails.doctor.doctorProfile?.highestDegree || 'MBBS'}</strong>
                     </div>
                     <div>
                       <span className="text-slate-400 text-[10px] block">Graduating College:</span>
-                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.college || 'National Medical College'}</strong>
+                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.graduatingCollege || fullDoctorDetails.doctor.doctorProfile?.college || 'National Medical College'}</strong>
                     </div>
                     <div>
                       <span className="text-slate-400 text-[10px] block">Graduation Year:</span>
-                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.passingYear || '2016'}</strong>
+                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.passingYear || fullDoctorDetails.doctor.doctorProfile?.graduationYear || '2016'}</strong>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Govt Identity Number:</span>
-                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.govtIdNumber || 'Aadhaar / Passport'}</strong>
+                      <span className="text-slate-400 text-[10px] block">Govt Identity ({fullDoctorDetails.doctor.doctorProfile?.govtIdType || 'Aadhaar'}):</span>
+                      <strong className="text-slate-800 font-mono">{fullDoctorDetails.doctor.doctorProfile?.govtIdNumber || 'Not provided'}</strong>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Clinical Experience:</span>
-                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.yearsOfExperience || 1} Years</strong>
+                      <span className="text-slate-400 text-[10px] block">ABDM HPR ID:</span>
+                      <strong className="text-slate-800 font-mono">{fullDoctorDetails.doctor.doctorProfile?.hprId || 'Not provided'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Clinical Experience & Fee:</span>
+                      <strong className="text-slate-800">
+                        {fullDoctorDetails.doctor.doctorProfile?.yearsOfExperience || 1} Years • ₹{fullDoctorDetails.doctor.doctorProfile?.consultationFee ?? 500}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Weekly Consultation Schedule:</span>
+                      <strong className="text-slate-800">{fullDoctorDetails.doctor.doctorProfile?.weeklySchedule || 'Mon - Sat'}</strong>
                     </div>
                     <div>
                       <span className="text-slate-400 text-[10px] block">Current Surgery Status:</span>
@@ -2457,7 +2804,68 @@ export const HospitalDashboard: React.FC = () => {
                       </strong>
                     </div>
                   </div>
+                  {fullDoctorDetails.doctor.doctorProfile?.bio && (
+                    <div className="pt-2 border-t border-slate-200">
+                      <span className="text-slate-400 text-[10px] block uppercase font-bold">Clinical Bio & Summary:</span>
+                      <p className="text-slate-700 mt-0.5">{fullDoctorDetails.doctor.doctorProfile.bio}</p>
+                    </div>
+                  )}
                 </div>
+
+                {/* Uploaded Registration Documents & Certificates */}
+                {(() => {
+                  const uploadedDocs = collectUserUploadedDocuments(fullDoctorDetails.doctor);
+                  return (
+                    <div className="p-4 bg-indigo-50/50 rounded-2xl border border-indigo-200 space-y-2.5">
+                      <span className="text-xs font-bold text-indigo-950 uppercase tracking-wide flex items-center gap-1.5">
+                        <FileCheck className="w-4 h-4 text-indigo-600" />
+                        <span>Uploaded Registration Documents & Certificates ({uploadedDocs.length})</span>
+                      </span>
+                      {uploadedDocs.length === 0 ? (
+                        <p className="text-xs text-slate-500">No document files were attached during registration.</p>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {uploadedDocs.map((docItem) => {
+                            const isImage =
+                              docItem.url.startsWith('data:image/') ||
+                              /\.(png|jpe?g|webp|gif)$/i.test(docItem.url);
+                            return (
+                              <div
+                                key={docItem.id}
+                                className="p-3 bg-white rounded-xl border border-indigo-200/80 flex flex-col gap-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="font-bold text-slate-900 text-xs truncate">{docItem.name}</p>
+                                    <span className="text-[10px] uppercase font-mono text-indigo-700">
+                                      {docItem.type?.replace('_', ' ')}
+                                    </span>
+                                  </div>
+                                  <a
+                                    href={docItem.url}
+                                    download={docItem.name}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-bold shrink-0"
+                                  >
+                                    View / Download
+                                  </a>
+                                </div>
+                                {isImage && (
+                                  <img
+                                    src={docItem.url}
+                                    alt={docItem.name}
+                                    className="w-full h-28 object-cover rounded-lg border border-slate-200 bg-slate-50"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Visited Patients & Appointments Breakdown */}
                 <div className="space-y-2">
@@ -2723,20 +3131,40 @@ export const HospitalDashboard: React.FC = () => {
             </div>
 
             <p className="text-slate-600">
-              Provide the direct image URL for your hospital emblem or logo. This logo appears in your hospital dashboard, official prescription documents, and on the dashboard of every doctor affiliated with this facility.
+              Upload your hospital logo image directly from your device (PNG, JPG, or WEBP) or optionally paste an image URL. Your logo updates immediately across your Hospital Banner, prescriptions, and all affiliated doctors.
             </p>
 
             <form onSubmit={handleUpdateLogoSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Hospital Logo URL *
+                  Upload Hospital Logo Image (JPG / PNG / WEBP) *
                 </label>
                 <input
-                  type="url"
-                  required
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/jpg,image/svg+xml"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const compressed = await compressImageFileToDataUrl(file, 512, 0.82);
+                      setLogoInputUrl(compressed);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-amber-100 file:text-amber-900 hover:file:bg-amber-200 cursor-pointer border border-dashed border-amber-300 rounded-xl p-2 bg-amber-50/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-1">
+                  Or Paste Direct Image URL (Optional)
+                </label>
+                <input
+                  type="text"
                   value={logoInputUrl}
                   onChange={(e) => setLogoInputUrl(e.target.value)}
-                  placeholder="https://images.unsplash.com/... or https://..."
+                  placeholder="Uploaded image or https://..."
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 outline-none"
                 />
               </div>
@@ -2754,7 +3182,7 @@ export const HospitalDashboard: React.FC = () => {
                   />
                   <div>
                     <span className="font-bold text-slate-800 block">Logo Live Preview</span>
-                    <span className="text-[11px] text-teal-700 font-semibold">Will synchronize to all affiliated physicians</span>
+                    <span className="text-[11px] text-teal-700 font-semibold">Updates immediately in banner & all doctors</span>
                   </div>
                 </div>
               )}

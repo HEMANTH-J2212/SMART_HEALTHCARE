@@ -1,0 +1,23 @@
+# Smart Health Management & Accident Prevention Ecosystem
+
+> Official clinical healthcare organization and road accident prevention network connecting patients, NMC-registered physicians, and accredited medical institutions across India with continuous IoT vital telemetry, outpatient (OPD) and video consultations, electronic prescriptions, and 24x7 emergency trauma dispatch.
+
+## Canonical Domain
+- Primary Custom Domain: https://shm-systems.org
+- Emergency Trauma & Ambulance Hotline: 1-800-555-9111 (National Emergency: 108 / 112)
+- Administrative & Clinical Desk: aivirtualcare@gmail.com
+
+## Primary Navigation & Clean URL Slugs
+- [Home & Clinical Overview](https://shm-systems.org/): Real-time IoT vital telemetry, verified hospital bed directory, specialist doctor consultations, and road accident prevention overview.
+- [Clinical Registration Portal](https://shm-systems.org/register): Verified onboarding for Patients (Aadhaar/ABHA), Doctors (NMC/State Medical Council license), and Hospitals (Clinical Establishments Act & NABH credentials).
+- [About Our Organization](https://shm-systems.org/about-us): Organizational mission, clinical network governance, enterprise data security, and platform reliability standards.
+- [Driver Safety & Telemetry](https://shm-systems.org/driver-safety): In-vehicle steering heart-rate monitoring, drowsiness/fatigue detection, alcohol ignition interlock, and automatic crash SOS dispatch.
+- [Privacy Policy](https://shm-systems.org/privacy-policy): Patient and provider data governance compliant with DISHA, ABDM, and ISO/IEC 27001 standards.
+- [Terms and Conditions](https://shm-systems.org/terms-and-conditions): NMC Telemedicine Practice Guidelines compliance, OPD fee transparency, and emergency SOS usage terms.
+- [Clinical Portal Dashboard](https://shm-systems.org/dashboard): Authenticated workspace for Patients, Doctors, Hospitals, and System Administration.
+
+## Core Clinical Capabilities
+1. **Wearable IoT Vital Sign Telemetry**: Continuous streaming of Heart Rate (BPM), SpO2 Oxygen Saturation (%), Blood Pressure (mmHg), Body Temperature, and ECG status with automatic physician alerts on threshold anomalies.
+2. **Driver Fatigue & Road Accident Prevention**: Real-time drowsiness, eye-blink rate, steering grip pulse, and crash impact detection with immediate GPS trauma dispatch.
+3. **Accredited Hospital & Specialist Network**: Live ICU, Ventilator, Oxygen, and General bed availability alongside verified OPD/video appointment scheduling and digital PDF prescriptions.
+4. **Security & Data Governance**: End-to-end TLS 1.3 encryption in transit, AES-256 encryption at rest, role-based access control, Passkey authentication for Patients and Doctors, and zero commercial sale of protected health information.

@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered member in the Smart Health Management ecosystem (Admin, Hospital, Doctor, or Patient).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["admin", "hospital", "doctor", "patient"] },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending_verification", "pending_admin_approval", "rejected", "on_hold", "suspended"]
+        },
+        "avatarUrl": { "type": "string", "maxLength": 200000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "role", "status"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled or completed in-clinic or virtual video consultation between a patient and doctor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientEmail": { "type": "string", "maxLength": 254 },
+        "patientUid": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 160 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorEmail": { "type": "string", "maxLength": 254 },
+        "doctorName": { "type": "string", "maxLength": 160 },
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "hospitalEmail": { "type": "string", "maxLength": 254 },
+        "hospitalName": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 32 },
+        "timeSlot": { "type": "string", "maxLength": 64 },
+        "reasonForVisit": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "completed", "cancelled", "no_show"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientId", "doctorId", "date", "timeSlot", "status"]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Digital clinical prescription issued by an authorized physician.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientEmail": { "type": "string", "maxLength": 254 },
+        "patientName": { "type": "string", "maxLength": 160 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorEmail": { "type": "string", "maxLength": 254 },
+        "doctorName": { "type": "string", "maxLength": 160 },
+        "hospitalName": { "type": "string", "maxLength": 200 },
+        "diagnosis": { "type": "string", "maxLength": 1000 },
+        "date": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientId", "doctorId", "diagnosis"]
+    },
+    "EmergencyAlert": {
+      "title": "EmergencyAlert",
+      "description": "High-priority SOS alert triggered by IoT vital sign anomalies or voice SOS commands.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientUid": { "type": "string", "maxLength": 128 },
+        "patientEmail": { "type": "string", "maxLength": 254 },
+        "doctorEmail": { "type": "string", "maxLength": 254 },
+        "targetHospitalEmail": { "type": "string", "maxLength": 254 },
+        "broadcast": { "type": "boolean" },
+        "patientName": { "type": "string", "maxLength": 160 },
+        "triggerReason": { "type": "string", "maxLength": 1000 },
+        "location": { "type": "string", "maxLength": 500 },
+        "severity": { "type": "string", "enum": ["warning", "critical"] },
+        "status": { "type": "string", "enum": ["dispatched", "acknowledged", "resolved"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientId", "triggerReason", "status"]
+    },
+    "PatientRequest": {
+      "title": "PatientRequest",
+      "description": "Patient assignment intake request directed to a physician.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientEmail": { "type": "string", "maxLength": 254 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorEmail": { "type": "string", "maxLength": 254 },
+        "hospitalEmail": { "type": "string", "maxLength": 254 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] }
+      },
+      "required": ["id", "patientId", "doctorId", "status"]
+    },
+    "DoctorLeave": {
+      "title": "DoctorLeave",
+      "description": "Doctor leave request reviewed by hospital management.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorEmail": { "type": "string", "maxLength": 254 },
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "hospitalEmail": { "type": "string", "maxLength": 254 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] }
+      },
+      "required": ["id", "doctorId", "status"]
+    },
+    "IoTReading": {
+      "title": "IoTReading",
+      "description": "Biometric telemetry reading from a patient IoT health kit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientUid": { "type": "string", "maxLength": 128 },
+        "patientEmail": { "type": "string", "maxLength": 254 },
+        "patientName": { "type": "string", "maxLength": 160 },
+        "heartRate": { "type": "number" },
+        "systolicBp": { "type": "number" },
+        "diastolicBp": { "type": "number" },
+        "spO2": { "type": "number" },
+        "temperature": { "type": "number" },
+        "glucose": { "type": "number" },
+        "status": { "type": "string", "enum": ["normal", "warning", "critical"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientId", "heartRate", "spO2", "status"]
+    },
+    "DriverReading": {
+      "title": "DriverReading",
+      "description": "In-vehicle driver safety fatigue and physiological telemetry reading.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "maxLength": 128 },
+        "driverUid": { "type": "string", "maxLength": 128 },
+        "driverEmail": { "type": "string", "maxLength": 254 },
+        "heartRate": { "type": "number" },
+        "fatigueIndex": { "type": "number" },
+        "riskLevel": { "type": "string", "enum": ["safe", "moderate", "critical"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "driverId", "riskLevel"]
+    },
+    "HealthcareItem": {
+      "title": "HealthcareItem",
+      "description": "IoT medical kit or hardware monitor in the catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "modelNumber": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "stock": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "low_stock", "discontinued"] }
+      },
+      "required": ["id", "name", "modelNumber", "price", "stock"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Unified user collection storing Admin, Hospital, Doctor, and Patient profiles."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Scheduled and completed virtual and in-clinic consultations."
+    },
+    "/prescriptions/{prescriptionId}": {
+      "schema": { "$ref": "#/entities/Prescription" },
+      "description": "Issued digital prescriptions and medication schedules."
+    },
+    "/emergency_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/EmergencyAlert" },
+      "description": "High-priority SOS and IoT vital sign emergency dispatches synced in real time."
+    },
+    "/patient_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PatientRequest" },
+      "description": "Patient doctor-assignment requests synced in real time."
+    },
+    "/doctor_leaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/DoctorLeave" },
+      "description": "Doctor leave requests reviewed by hospitals."
+    },
+    "/iot_readings/{readingId}": {
+      "schema": { "$ref": "#/entities/IoTReading" },
+      "description": "Biometric telemetry logs from patient IoT health kits."
+    },
+    "/driver_readings/{readingId}": {
+      "schema": { "$ref": "#/entities/DriverReading" },
+      "description": "Driver safety fatigue and biometric telemetry logs."
+    },
+    "/healthcare_items/{itemId}": {
+      "schema": { "$ref": "#/entities/HealthcareItem" },
+      "description": "Healthcare IoT kits catalog and inventory."
+    }
+  }
+}

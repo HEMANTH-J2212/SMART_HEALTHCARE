@@ -1,27 +1,504 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, .dark-mode, .dark-mode *));
 
 @layer base {
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+    background-color: #f3f6f9;
+    color: #0f172a;
+    background-image:
+      radial-gradient(at 12% 10%, rgba(15, 118, 110, 0.08) 0px, transparent 50%),
+      radial-gradient(at 88% 14%, rgba(3, 105, 161, 0.07) 0px, transparent 50%),
+      radial-gradient(at 50% 85%, rgba(15, 23, 42, 0.04) 0px, transparent 55%);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    transition: background-color 180ms ease, color 180ms ease;
   }
-  
+
   code, pre, .font-mono {
-    font-family: 'JetBrains Mono', monospace;
+    font-family: 'JetBrains Mono', 'SF Mono', monospace;
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom scrollbar */
+/* ============================================================================
+   CLEAN CLINICAL GEOMETRY: NO PILL BUTTONS OR PURPLE GRADIENTS
+   ============================================================================ */
+.glass-universe button.rounded-full,
+.glass-universe a.rounded-full,
+.glass-universe span.rounded-full,
+.glass-universe button.rounded-2xl,
+.glass-universe button.rounded-3xl {
+  border-radius: 0.5rem !important;
+}
+
+/* ============================================================================
+   HIGH-CONTRAST CLINICAL GLASS UI SYSTEM (CRYSTAL-CLEAR TEXT & ZERO BLEED)
+   ============================================================================ */
+
+/* Ensure all muted text classes remain high-contrast and clearly readable in Light Mode */
+.glass-universe .text-slate-400 {
+  color: #475569;
+}
+
+.glass-universe .text-slate-500 {
+  color: #334155;
+}
+
+.glass-universe .text-slate-600 {
+  color: #1e293b;
+}
+
+/* Subtle high-contrast layer applied strictly to glass text containers (never dulls solid buttons) */
+.glass-text-container,
+.glass-card .glass-text-layer,
+.macos-window .glass-text-layer {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background-color: rgba(255, 255, 255, 0.88);
+  border-color: rgba(148, 163, 184, 0.36);
+  box-shadow:
+    0 6px 20px -10px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Form Controls: Crisp dark text on subtle high-contrast container */
+.glass-universe input:not([type="checkbox"]):not([type="radio"]),
+.glass-universe select,
+.glass-universe textarea {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+  border: 1px solid rgba(100, 116, 139, 0.4);
+  box-shadow:
+    0 1px 2px 0 rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.glass-universe input::placeholder,
+.glass-universe textarea::placeholder {
+  color: #475569 !important;
+}
+
+.glass-universe input:not([type="checkbox"]):not([type="radio"]):focus,
+.glass-universe select:focus,
+.glass-universe textarea:focus {
+  background-color: #ffffff;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+}
+
+/* Primary Outer Glass Card & Window Surface */
+.glass-card,
+.macos-window {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(248, 250, 252, 0.82) 100%
+  );
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  box-shadow:
+    0 14px 34px -12px rgba(15, 23, 42, 0.08),
+    0 1px 3px 0 rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96);
+}
+
+/* Glass Sidebar / Navigation Bar */
+.macos-sidebar {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(241, 245, 249, 0.82) 100%
+  );
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  box-shadow:
+    0 12px 30px -12px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96);
+}
+
+/* Institutional Medical Navy Header / Banner Surface with High-Contrast White Typography */
+.glass-dark-panel,
+.macos-dark-glass {
+  background: linear-gradient(
+    135deg,
+    #0c192c 0%,
+    #112a45 55%,
+    #0d3b3e 100%
+  );
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 18px 42px -12px rgba(12, 25, 44, 0.3),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Emergency / SOS Glass Button */
+.macos-pill-danger {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(255, 241, 242, 0.95);
+  border: 1px solid rgba(225, 29, 72, 0.45);
+  border-radius: 0.5rem !important;
+  box-shadow:
+    0 6px 16px -4px rgba(225, 29, 72, 0.15),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95);
+}
+
+/* ============================================================================
+   INTERACTIVE HOVER STATES & LOADING ANIMATIONS
+   ============================================================================ */
+.interactive-hover {
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.interactive-hover:hover {
+  box-shadow: 0 8px 18px -6px rgba(15, 23, 42, 0.12);
+}
+
+@keyframes shimmerLoading {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.loading-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.5) 25%,
+    rgba(248, 250, 252, 0.9) 50%,
+    rgba(226, 232, 240, 0.5) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmerLoading 1.6s infinite linear;
+}
+
+/* ============================================================================
+   COMPREHENSIVE DARK MODE THEME OVERRIDES (html.dark-mode)
+   Ensures 100% of text, cards, tables, badges, and inputs are clearly legible
+   ============================================================================ */
+html.dark-mode body {
+  background-color: #09111e !important;
+  color: #f1f5f9 !important;
+  background-image:
+    radial-gradient(at 12% 10%, rgba(13, 148, 136, 0.12) 0px, transparent 48%),
+    radial-gradient(at 88% 14%, rgba(2, 132, 199, 0.1) 0px, transparent 50%),
+    radial-gradient(at 50% 80%, rgba(15, 23, 42, 0.3) 0px, transparent 55%) !important;
+}
+
+html.dark-mode .glass-universe {
+  color: #f1f5f9 !important;
+}
+
+html.dark-mode .glass-card,
+html.dark-mode .macos-window,
+html.dark-mode .macos-sidebar {
+  background: linear-gradient(
+    145deg,
+    rgba(15, 23, 42, 0.94) 0%,
+    rgba(23, 34, 53, 0.92) 100%
+  ) !important;
+  border-color: rgba(148, 163, 184, 0.25) !important;
+  color: #f8fafc !important;
+  box-shadow:
+    0 20px 44px -12px rgba(2, 6, 23, 0.7),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Convert all light surface containers to crisp dark slate containers */
+html.dark-mode .glass-text-container,
+html.dark-mode .glass-card .glass-text-layer,
+html.dark-mode .macos-window .glass-text-layer,
+html.dark-mode .bg-white,
+html.dark-mode .bg-white\/60,
+html.dark-mode .bg-white\/70,
+html.dark-mode .bg-white\/75,
+html.dark-mode .bg-white\/80,
+html.dark-mode .bg-white\/85,
+html.dark-mode .bg-white\/90,
+html.dark-mode .bg-white\/92,
+html.dark-mode .bg-white\/95,
+html.dark-mode .bg-slate-50,
+html.dark-mode .bg-slate-50\/50,
+html.dark-mode .bg-slate-50\/60,
+html.dark-mode .bg-slate-50\/70,
+html.dark-mode .bg-slate-50\/80,
+html.dark-mode .bg-slate-50\/90 {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(24, 35, 52, 0.94) !important;
+  border-color: rgba(148, 163, 184, 0.24) !important;
+  color: #f8fafc !important;
+  box-shadow:
+    0 8px 24px -10px rgba(2, 6, 23, 0.5),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+html.dark-mode .bg-slate-100,
+html.dark-mode .bg-slate-100\/70,
+html.dark-mode .bg-slate-100\/80,
+html.dark-mode .bg-slate-200,
+html.dark-mode .bg-slate-200\/60,
+html.dark-mode .bg-slate-200\/70,
+html.dark-mode .bg-slate-200\/80 {
+  background-color: rgba(30, 41, 59, 0.95) !important;
+  border-color: rgba(148, 163, 184, 0.28) !important;
+  color: #f1f5f9 !important;
+}
+
+/* Convert tinted light callout boxes to high-contrast dark-tinted clinical boxes */
+html.dark-mode .bg-teal-50,
+html.dark-mode .bg-teal-50\/60,
+html.dark-mode .bg-teal-50\/70,
+html.dark-mode .bg-teal-50\/80,
+html.dark-mode .bg-teal-50\/90,
+html.dark-mode .bg-teal-100,
+html.dark-mode .bg-teal-100\/80 {
+  background-color: rgba(19, 78, 74, 0.55) !important;
+  border-color: rgba(45, 212, 191, 0.35) !important;
+  color: #ccfbf1 !important;
+}
+
+html.dark-mode .bg-emerald-50,
+html.dark-mode .bg-emerald-50\/60,
+html.dark-mode .bg-emerald-50\/70,
+html.dark-mode .bg-emerald-50\/80,
+html.dark-mode .bg-emerald-50\/90,
+html.dark-mode .bg-emerald-100 {
+  background-color: rgba(6, 78, 59, 0.55) !important;
+  border-color: rgba(52, 211, 153, 0.35) !important;
+  color: #d1fae5 !important;
+}
+
+html.dark-mode .bg-amber-50,
+html.dark-mode .bg-amber-50\/60,
+html.dark-mode .bg-amber-50\/70,
+html.dark-mode .bg-amber-50\/80,
+html.dark-mode .bg-amber-50\/90,
+html.dark-mode .bg-amber-100 {
+  background-color: rgba(120, 53, 15, 0.52) !important;
+  border-color: rgba(251, 191, 36, 0.38) !important;
+  color: #fef3c7 !important;
+}
+
+html.dark-mode .bg-rose-50,
+html.dark-mode .bg-rose-50\/60,
+html.dark-mode .bg-rose-50\/70,
+html.dark-mode .bg-rose-50\/80,
+html.dark-mode .bg-rose-50\/90,
+html.dark-mode .bg-rose-100,
+html.dark-mode .macos-pill-danger {
+  background-color: rgba(136, 19, 55, 0.55) !important;
+  border-color: rgba(251, 113, 133, 0.4) !important;
+  color: #ffe4e6 !important;
+}
+
+html.dark-mode .bg-sky-50,
+html.dark-mode .bg-sky-50\/70,
+html.dark-mode .bg-sky-50\/80,
+html.dark-mode .bg-sky-50\/90,
+html.dark-mode .bg-sky-100,
+html.dark-mode .bg-cyan-50,
+html.dark-mode .bg-cyan-100,
+html.dark-mode .bg-blue-50,
+html.dark-mode .bg-blue-100 {
+  background-color: rgba(12, 74, 110, 0.55) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+  color: #e0f2fe !important;
+}
+
+html.dark-mode .bg-indigo-50,
+html.dark-mode .bg-indigo-50\/70,
+html.dark-mode .bg-indigo-50\/80,
+html.dark-mode .bg-indigo-100 {
+  background-color: rgba(30, 58, 138, 0.52) !important;
+  border-color: rgba(96, 165, 250, 0.35) !important;
+  color: #dbeafe !important;
+}
+
+/* Ensure all dark typography classes become crisp light colors in Dark Mode */
+html.dark-mode .text-slate-950,
+html.dark-mode .text-slate-900,
+html.dark-mode .text-slate-800,
+html.dark-mode .text-gray-900,
+html.dark-mode .text-gray-800 {
+  color: #f8fafc !important;
+}
+
+html.dark-mode .text-slate-700,
+html.dark-mode .text-slate-600,
+html.dark-mode .text-gray-700,
+html.dark-mode .text-gray-600 {
+  color: #e2e8f0 !important;
+}
+
+html.dark-mode .text-slate-500,
+html.dark-mode .text-slate-400,
+html.dark-mode .text-gray-500 {
+  color: #cbd5e1 !important;
+}
+
+/* Colored dark text classes mapped to bright, readable pastel shades in Dark Mode */
+html.dark-mode .text-teal-950,
+html.dark-mode .text-teal-900,
+html.dark-mode .text-teal-800,
+html.dark-mode .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+html.dark-mode .text-emerald-950,
+html.dark-mode .text-emerald-900,
+html.dark-mode .text-emerald-800,
+html.dark-mode .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html.dark-mode .text-amber-950,
+html.dark-mode .text-amber-900,
+html.dark-mode .text-amber-800,
+html.dark-mode .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+html.dark-mode .text-rose-950,
+html.dark-mode .text-rose-900,
+html.dark-mode .text-rose-800,
+html.dark-mode .text-rose-700 {
+  color: #fda4af !important;
+}
+
+html.dark-mode .text-sky-950,
+html.dark-mode .text-sky-900,
+html.dark-mode .text-sky-800,
+html.dark-mode .text-sky-700,
+html.dark-mode .text-cyan-900,
+html.dark-mode .text-cyan-800,
+html.dark-mode .text-blue-900,
+html.dark-mode .text-blue-800 {
+  color: #7dd3fc !important;
+}
+
+html.dark-mode .text-indigo-950,
+html.dark-mode .text-indigo-900,
+html.dark-mode .text-indigo-800,
+html.dark-mode .text-indigo-700 {
+  color: #93c5fd !important;
+}
+
+/* Borders in Dark Mode */
+html.dark-mode .border-slate-100,
+html.dark-mode .border-slate-200,
+html.dark-mode .border-slate-300 {
+  border-color: rgba(148, 163, 184, 0.25) !important;
+}
+
+/* Form inputs, selects, and textareas in Dark Mode */
+html.dark-mode input:not([type="checkbox"]):not([type="radio"]),
+html.dark-mode select,
+html.dark-mode textarea {
+  background-color: rgba(15, 23, 42, 0.95) !important;
+  color: #f8fafc !important;
+  border-color: rgba(148, 163, 184, 0.38) !important;
+}
+
+html.dark-mode input:not([type="checkbox"]):not([type="radio"]):focus,
+html.dark-mode select:focus,
+html.dark-mode textarea:focus {
+  background-color: #0f172a !important;
+  border-color: #2dd4bf !important;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.2) !important;
+}
+
+html.dark-mode input::placeholder,
+html.dark-mode textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+html.dark-mode option {
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+/* ============================================================================
+   SUBTLE VIEW TRANSITIONS (NO OVER-THE-TOP SCROLL ANIMATION)
+   ============================================================================ */
+@keyframes smoothPageEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.page-transition {
+  animation: smoothPageEnter 160ms ease-out forwards;
+}
+
+.modal-transition {
+  animation: smoothPageEnter 140ms ease-out forwards;
+}
+
+/* ============================================================================
+   PRINT STYLESHEET (@media print)
+   ============================================================================ */
+@media print {
+  body,
+  .glass-universe {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  .no-print,
+  header nav,
+  button.no-print {
+    display: none !important;
+  }
+
+  .glass-card,
+  .macos-window,
+  .glass-text-container {
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid;
+  }
+
+  a {
+    text-decoration: underline;
+    color: #000000 !important;
+  }
+}
+
+/* Custom Scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: rgba(241, 245, 249, 0.6);
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 9999px;
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: rgba(71, 85, 105, 0.75);
 }

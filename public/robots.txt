@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Allow: /register
+Allow: /about-us
+Allow: /driver-safety
+Allow: /privacy-policy
+Allow: /terms-and-conditions
+Disallow: /api/
+Disallow: /database-directory
+
+Sitemap: https://shm-systems.org/sitemap.xml
+Host: https://shm-systems.org

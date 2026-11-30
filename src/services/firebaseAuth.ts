@@ -12,35 +12,25 @@ import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 /**
- * Primary Smart Health Management Firebase Auth Config (`smart-health-management-6cc87`).
- * Shows "to continue to smart-health-management-6cc87.firebaseapp.com" (or "Smart Health Management"
- * once configured in Google Cloud OAuth Consent Screen) in the Google Account Chooser popup.
- */
-export const smartHealthFirebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyAVGPBcs1vf4VBzvxcsxkHla6z-JFxrvq4",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "smart-health-management-6cc87.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "smart-health-management-6cc87",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "smart-health-management-6cc87.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "988544351643",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:988544351643:web:ae1a08925a0716d012753e"
-};
-
-/**
- * Provisioned AI Studio Firebase Configuration loaded from `firebase-applet-config.json`.
- * Used for Cloud Firestore (`ai-studio-smarthealthmanag-a9377bd3-31c0-4b17-bacd-4c37880f767d`)
- * and as an automatic production Auth fallback if a custom/published domain has not yet been
- * added to `smart-health-management-6cc87`'s Authorized Domains list.
+ * Active Provisioned Firebase Configuration loaded from `firebase-applet-config.json`.
+ * Project ID: `total-freedom-z48x0`
+ * Auth Domain: `total-freedom-z48x0.firebaseapp.com`
+ * Firestore Database ID: `ai-studio-smarthealthmanag-a9377bd3-31c0-4b17-bacd-4c37880f767d`
  */
 export const firebaseConfig = {
-  apiKey: firebaseAppletConfig.apiKey || smartHealthFirebaseConfig.apiKey,
-  authDomain: firebaseAppletConfig.authDomain || smartHealthFirebaseConfig.authDomain,
-  projectId: firebaseAppletConfig.projectId || smartHealthFirebaseConfig.projectId,
-  storageBucket: firebaseAppletConfig.storageBucket || smartHealthFirebaseConfig.storageBucket,
-  messagingSenderId: firebaseAppletConfig.messagingSenderId || smartHealthFirebaseConfig.messagingSenderId,
-  appId: firebaseAppletConfig.appId || smartHealthFirebaseConfig.appId,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
   measurementId: firebaseAppletConfig.measurementId || '',
+  oAuthClientId: firebaseAppletConfig.oAuthClientId || '',
   firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId
 };
+
+// Backwards-compatible alias pointing to the active Firebase project configuration
+export const smartHealthFirebaseConfig = firebaseConfig;
 
 export const AUTHORIZED_PRODUCTION_DOMAINS = [
   'shm-systems.ai.studio',
@@ -48,36 +38,31 @@ export const AUTHORIZED_PRODUCTION_DOMAINS = [
   'ais-dev-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app',
   'ais-pre-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app',
   'ais-mob-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app',
-  'smart-health-management-6cc87.firebaseapp.com',
-  'smart-health-management-6cc87.web.app',
   'total-freedom-z48x0.firebaseapp.com',
   'total-freedom-z48x0.web.app',
   'localhost'
 ];
 
-// 1. Initialize Primary Firebase App (connected to provisioned Firestore database)
+// 1. Initialize Primary Firebase App (connected to provisioned Firestore database & matching API key)
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-// 2. Initialize Branded Smart Health Management Auth App (`smart-health-management-6cc87`)
-const SMART_HEALTH_AUTH_APP_NAME = 'smart-health-management-auth';
-const smartHealthApp =
-  getApps().find((a) => a.name === SMART_HEALTH_AUTH_APP_NAME) ||
-  initializeApp(smartHealthFirebaseConfig, SMART_HEALTH_AUTH_APP_NAME);
-
-// 3. Initialize Firebase Authentication instances
+// 2. Initialize Firebase Authentication instance (unified on active project)
 export const auth = getAuth(app);
-export const smartHealthAuth = getAuth(smartHealthApp);
+export const smartHealthAuth = auth;
 
-// 4. Initialize Firebase Cloud Firestore with provisioned database ID
+// 3. Initialize Firebase Cloud Firestore with provisioned database ID
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const smartHealthDb = db;
 
-// Track live Authorized Domains for `smart-health-management-6cc87`
-let smartHealthAuthorizedDomains: string[] = [
-  'localhost',
-  'smart-health-management-6cc87.firebaseapp.com',
-  'smart-health-management-6cc87.web.app',
+// Track live Authorized Domains for the active Firebase Auth project
+let liveAuthorizedDomains: string[] = [
+  'total-freedom-z48x0.firebaseapp.com',
+  'total-freedom-z48x0.web.app',
+  'shm-systems-818844908041.asia-southeast1.run.app',
+  'shm-systems.ai.studio',
+  'ais-dev-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app',
   'ais-pre-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app',
-  'ais-dev-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app'
+  'ais-mob-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app'
 ];
 
 function doesDomainMatchList(hostname: string, domains: string[]): boolean {
@@ -89,27 +74,44 @@ function doesDomainMatchList(hostname: string, domains: string[]): boolean {
 }
 
 /**
- * Fetches the live `authorizedDomains` list for `smart-health-management-6cc87` directly
- * from Google Identity Toolkit so that as soon as `shm-systems.ai.studio` is added in the
- * Firebase Console (`smart-health-management-6cc87` > Authentication > Settings > Authorized domains),
- * Google Sign-In automatically uses `smart-health-management-6cc87.firebaseapp.com` without
- * requiring a code rebuild.
+ * Returns the full environment-specific OAuth redirect/callback URIs for Firebase Auth
+ * and Google Cloud OAuth 2.0 Client configuration.
+ */
+export function getOAuthCallbackUrls(): {
+  firebaseHandlerUrl: string;
+  currentOriginCallbackUrl: string;
+  oAuthClientId: string;
+} {
+  const origin =
+    typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : 'https://ais-pre-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app';
+  return {
+    firebaseHandlerUrl: `https://${firebaseConfig.authDomain}/__/auth/handler`,
+    currentOriginCallbackUrl: `${origin}/__/auth/handler`,
+    oAuthClientId: firebaseConfig.oAuthClientId,
+  };
+}
+
+/**
+ * Fetches the live `authorizedDomains` list for the active Firebase project directly
+ * from Google Identity Toolkit.
  */
 export async function refreshSmartHealthAuthorizedDomains(): Promise<string[]> {
   try {
     const res = await fetch(
-      `https://www.googleapis.com/identitytoolkit/v3/relyingparty/getProjectConfig?key=${smartHealthFirebaseConfig.apiKey}`
+      `https://www.googleapis.com/identitytoolkit/v3/relyingparty/getProjectConfig?key=${firebaseConfig.apiKey}`
     );
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data?.authorizedDomains) && data.authorizedDomains.length > 0) {
-        smartHealthAuthorizedDomains = data.authorizedDomains;
+        liveAuthorizedDomains = data.authorizedDomains;
       }
     }
   } catch {
     // Keep cached list if offline
   }
-  return smartHealthAuthorizedDomains;
+  return liveAuthorizedDomains;
 }
 
 // Validate connection to Firestore and pre-fetch live authorized domains on boot
@@ -130,18 +132,18 @@ async function testConnection() {
 }
 testConnection();
 
-// 5. Configure GoogleAuthProvider to force the real Google account selector popup
+// 4. Configure GoogleAuthProvider to force the real Google account selector popup
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export function getFirebaseAuthorizedDomainsConsoleUrl(
-  projectId: string = smartHealthFirebaseConfig.projectId
+  projectId: string = firebaseConfig.projectId
 ): string {
   return `https://console.firebase.google.com/project/${projectId}/authentication/settings`;
 }
 
 /**
- * Verifies whether the current browser hostname is in the Firebase project's
+ * Verifies whether the current browser hostname is in the active Firebase project's
  * Authorized Domains list.
  */
 export function isCurrentDomainAuthorized(): {
@@ -154,14 +156,14 @@ export function isCurrentDomainAuthorized(): {
   const hostname =
     typeof window !== 'undefined' && window.location.hostname
       ? window.location.hostname
-      : 'shm-systems.ai.studio';
+      : 'ais-pre-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app';
   const origin =
     typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
-      : 'https://shm-systems.ai.studio';
-  const isSmartHealthBrandAuthorized = doesDomainMatchList(hostname, smartHealthAuthorizedDomains);
+      : 'https://ais-pre-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app';
+  const isLiveAuthorized = doesDomainMatchList(hostname, liveAuthorizedDomains);
   const isAuthorized =
-    isSmartHealthBrandAuthorized ||
+    isLiveAuthorized ||
     AUTHORIZED_PRODUCTION_DOMAINS.some(
       (d) => d === hostname || hostname.endsWith('.ai.studio') || hostname.endsWith('.run.app')
     );
@@ -169,24 +171,14 @@ export function isCurrentDomainAuthorized(): {
     hostname,
     origin,
     isAuthorized,
-    isSmartHealthBrandAuthorized,
-    projectId: isSmartHealthBrandAuthorized
-      ? smartHealthFirebaseConfig.projectId
-      : firebaseConfig.projectId
+    isSmartHealthBrandAuthorized: isLiveAuthorized,
+    projectId: firebaseConfig.projectId
   };
 }
 
 /**
  * Executes real Google Sign-In using Firebase's standard `signInWithPopup(auth, provider)`
- * (opens https://accounts.google.com/v3/signin/accountchooser).
- *
- * Priority order:
- * 1. If the current hostname is authorized in `smart-health-management-6cc87` (checked live on boot),
- *    uses `smartHealthAuth` so the popup displays `smart-health-management-6cc87.firebaseapp.com`
- *    (or "Smart Health Management").
- * 2. If the current hostname (e.g. `shm-systems.ai.studio`) is not yet added to `smart-health-management-6cc87`
- *    in Firebase Console, automatically uses `auth` (`firebase-applet-config.json`) so the popup
- *    still opens on the first click without failing.
+ * against the active `firebase-applet-config.json` project (`total-freedom-z48x0`).
  */
 export async function signInWithGooglePopup(): Promise<UserCredential> {
   const provider = new GoogleAuthProvider();
@@ -195,14 +187,10 @@ export async function signInWithGooglePopup(): Promise<UserCredential> {
   const currentHost =
     typeof window !== 'undefined' && window.location.hostname
       ? window.location.hostname
-      : 'shm-systems.ai.studio';
-
-  const useSmartHealthPrimary = doesDomainMatchList(currentHost, smartHealthAuthorizedDomains);
-  const primaryAuth = useSmartHealthPrimary ? smartHealthAuth : auth;
-  const secondaryAuth = useSmartHealthPrimary ? auth : smartHealthAuth;
+      : 'ais-pre-agnngcgcncmh4v642hscyo-369323863521.asia-east1.run.app';
 
   try {
-    return await signInWithPopup(primaryAuth, provider);
+    return await signInWithPopup(auth, provider);
   } catch (err: any) {
     const code = err?.code || '';
     const msg = err?.message || '';
@@ -211,25 +199,13 @@ export async function signInWithGooglePopup(): Promise<UserCredential> {
       code === 'auth/unauthorized-domain' ||
       msg.includes('auth/unauthorized-domain')
     ) {
-      try {
-        return await signInWithPopup(secondaryAuth, provider);
-      } catch (fallbackErr: any) {
-        const fbCode = fallbackErr?.code || '';
-        const fbMsg = fallbackErr?.message || '';
-        if (
-          fbCode === 'auth/unauthorized-domain' ||
-          fbMsg.includes('auth/unauthorized-domain')
-        ) {
-          const domainErr: any = new Error(
-            `Domain "${currentHost}" is not yet added to your Firebase Console Authorized Domains list.`
-          );
-          domainErr.code = 'auth/unauthorized-domain';
-          domainErr.unauthorizedDomain = currentHost;
-          domainErr.consoleUrl = getFirebaseAuthorizedDomainsConsoleUrl();
-          throw domainErr;
-        }
-        throw fallbackErr;
-      }
+      const domainErr: any = new Error(
+        `Domain "${currentHost}" is not yet added to your Firebase Console Authorized Domains list.`
+      );
+      domainErr.code = 'auth/unauthorized-domain';
+      domainErr.unauthorizedDomain = currentHost;
+      domainErr.consoleUrl = getFirebaseAuthorizedDomainsConsoleUrl(firebaseConfig.projectId);
+      throw domainErr;
     }
 
     if (code === 'auth/popup-blocked' || msg.includes('auth/popup-blocked')) {
@@ -256,26 +232,26 @@ export const triggerGoogleSignInWithPopup = async () => {
 };
 
 /**
- * Direct URL generator to accounts.google.com account chooser
+ * Direct URL generator to accounts.google.com account chooser using the active project's OAuth Client ID
  */
 export function getGoogleAccountChooserUrl(clientId?: string): string {
-  const id =
-    clientId ||
-    "988544351643-0mcmatp9a4g3tqnlrcfuqji6rhueqo21.apps.googleusercontent.com";
-  return `https://accounts.google.com/v3/signin/accountchooser?prompt=select_account&client_id=${id}`;
+  const id = clientId || firebaseConfig.oAuthClientId;
+  const { firebaseHandlerUrl } = getOAuthCallbackUrls();
+  return `https://accounts.google.com/v3/signin/accountchooser?prompt=select_account&client_id=${encodeURIComponent(id)}&redirect_uri=${encodeURIComponent(firebaseHandlerUrl)}`;
 }
 
 /**
- * Signs out the currently authenticated Firebase user from both Auth instances.
+ * Signs out the currently authenticated Firebase user.
  */
 export async function signOutGoogle(): Promise<void> {
-  await Promise.allSettled([signOut(smartHealthAuth), signOut(auth)]);
+  await signOut(auth);
 }
 
 /**
  * Helper to subscribe to Firebase Auth state changes.
  */
 export function onFirebaseAuthStateChange(callback: (user: FirebaseUser | null) => void) {
-  return onAuthStateChanged(smartHealthAuth, callback);
+  return onAuthStateChanged(auth, callback);
 }
+
 

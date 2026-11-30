@@ -1,0 +1,328 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny for any unmapped path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // ROW LEVEL SECURITY (RLS) & VALIDATION HELPER FUNCTIONS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isMasterAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'aivirtualcare@gmail.com' ||
+        request.auth.token.email == 'hemanthreddychilla220507@gmail.com'
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isEmailOwner(emailField) {
+      return isSignedIn() &&
+        request.auth.token.email != null &&
+        emailField is string &&
+        request.auth.token.email == emailField;
+    }
+
+    function hasValidPayloadSize() {
+      return incoming().keys().size() <= 60;
+    }
+
+    function isValidUser(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['admin', 'hospital', 'doctor', 'patient'] &&
+        data.status in ['active', 'pending_verification', 'pending_admin_approval', 'rejected', 'on_hold', 'suspended'];
+    }
+
+    function isValidAppointment(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.patientId is string && data.patientId.size() <= 128 &&
+        data.doctorId is string && data.doctorId.size() <= 128 &&
+        data.status in ['pending', 'approved', 'rejected', 'completed', 'cancelled', 'no_show'];
+    }
+
+    function isValidPrescription(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.patientId is string && data.patientId.size() <= 128 &&
+        data.doctorId is string && data.doctorId.size() <= 128 &&
+        data.diagnosis is string && data.diagnosis.size() <= 1000;
+    }
+
+    function isValidEmergencyAlert(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.patientId is string && data.patientId.size() <= 128 &&
+        data.triggerReason is string && data.triggerReason.size() <= 1000 &&
+        data.status in ['dispatched', 'acknowledged', 'resolved'];
+    }
+
+    function isValidPatientRequest(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.patientId is string && data.patientId.size() <= 128 &&
+        data.doctorId is string && data.doctorId.size() <= 128 &&
+        data.status in ['pending', 'accepted', 'declined'];
+    }
+
+    function isValidDoctorLeave(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.doctorId is string && data.doctorId.size() <= 128 &&
+        data.status in ['pending', 'approved', 'rejected'];
+    }
+
+    function isValidIoTReading(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.patientId is string && data.patientId.size() <= 128 &&
+        data.status in ['normal', 'warning', 'critical'];
+    }
+
+    function isValidDriverReading(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.driverId is string && data.driverId.size() <= 128 &&
+        data.riskLevel in ['safe', 'moderate', 'critical'];
+    }
+
+    function isValidHealthcareItem(data) {
+      return data.keys().size() <= 60 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160;
+    }
+
+    // 1. Users Collection (Directory read + Row-Level Security mutations & role escalation guard)
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        isOwner(userId) ||
+        isEmailOwner(incoming().email) ||
+        isMasterAdmin()
+      ) && (
+        incoming().role != 'admin' || isMasterAdmin()
+      );
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        isOwner(userId) ||
+        isEmailOwner(existing().email) ||
+        isMasterAdmin()
+      ) && (
+        incoming().role == existing().role || isMasterAdmin()
+      );
+      allow delete: if isMasterAdmin() && isValidId(userId);
+    }
+
+    // 2. Appointments Collection (RLS: Patient, Assigned Doctor, Target Hospital, or Master Admin)
+    match /appointments/{appointmentId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().patientUid == request.auth.uid ||
+          existing().patientId == request.auth.uid ||
+          existing().doctorId == request.auth.uid ||
+          existing().hospitalId == request.auth.uid ||
+          isEmailOwner(existing().patientEmail) ||
+          isEmailOwner(existing().doctorEmail) ||
+          isEmailOwner(existing().hospitalEmail)
+        )
+      );
+      allow create: if isSignedIn() && isValidId(appointmentId) && isValidAppointment(incoming());
+      allow update: if isSignedIn() && isValidId(appointmentId) && isValidAppointment(incoming()) && (
+        isMasterAdmin() ||
+        existing().patientUid == request.auth.uid ||
+        isEmailOwner(existing().patientEmail) ||
+        isEmailOwner(existing().doctorEmail) ||
+        isEmailOwner(existing().hospitalEmail)
+      );
+      allow delete: if isMasterAdmin() && isValidId(appointmentId);
+    }
+
+    // 3. Prescriptions Collection (RLS: Patient, Prescribing Doctor, or Master Admin)
+    match /prescriptions/{prescriptionId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().patientId == request.auth.uid ||
+          existing().doctorId == request.auth.uid ||
+          existing().doctorUid == request.auth.uid ||
+          isEmailOwner(existing().patientEmail) ||
+          isEmailOwner(existing().doctorEmail)
+        )
+      );
+      allow create: if isSignedIn() && isValidId(prescriptionId) && isValidPrescription(incoming());
+      allow update: if isSignedIn() && isValidId(prescriptionId) && isValidPrescription(incoming()) && (
+        isMasterAdmin() ||
+        existing().doctorUid == request.auth.uid ||
+        isEmailOwner(existing().doctorEmail)
+      );
+      allow delete: if isMasterAdmin() && isValidId(prescriptionId);
+    }
+
+    // 4. Emergency Alerts Collection (RLS: Patient, Doctor, Target Hospital, Broadcast ER, or Admin)
+    match /emergency_alerts/{alertId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().patientUid == request.auth.uid ||
+          isEmailOwner(existing().patientEmail) ||
+          isEmailOwner(existing().doctorEmail) ||
+          isEmailOwner(existing().targetHospitalEmail) ||
+          existing().broadcast == true
+        )
+      );
+      allow create: if isSignedIn() && isValidId(alertId) && isValidEmergencyAlert(incoming());
+      allow update: if isSignedIn() && isValidId(alertId) && isValidEmergencyAlert(incoming()) && (
+        isMasterAdmin() ||
+        existing().patientUid == request.auth.uid ||
+        isEmailOwner(existing().patientEmail) ||
+        isEmailOwner(existing().doctorEmail) ||
+        isEmailOwner(existing().targetHospitalEmail) ||
+        existing().broadcast == true
+      );
+      allow delete: if isMasterAdmin() && isValidId(alertId);
+    }
+
+    // 5. Patient Doctor Requests Collection
+    match /patient_requests/{requestId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().patientUid == request.auth.uid ||
+          isEmailOwner(existing().patientEmail) ||
+          isEmailOwner(existing().doctorEmail) ||
+          isEmailOwner(existing().hospitalEmail)
+        )
+      );
+      allow create: if isSignedIn() && isValidId(requestId) && isValidPatientRequest(incoming());
+      allow update: if isSignedIn() && isValidId(requestId) && isValidPatientRequest(incoming()) && (
+        isMasterAdmin() ||
+        existing().patientUid == request.auth.uid ||
+        isEmailOwner(existing().patientEmail) ||
+        isEmailOwner(existing().doctorEmail) ||
+        isEmailOwner(existing().hospitalEmail)
+      );
+      allow delete: if isMasterAdmin() && isValidId(requestId);
+    }
+
+    // 6. Doctor Leaves Collection
+    match /doctor_leaves/{leaveId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().ownerUid == request.auth.uid ||
+          isEmailOwner(existing().doctorEmail) ||
+          isEmailOwner(existing().hospitalEmail)
+        )
+      );
+      allow create: if isSignedIn() && isValidId(leaveId) && isValidDoctorLeave(incoming());
+      allow update: if isSignedIn() && isValidId(leaveId) && isValidDoctorLeave(incoming()) && (
+        isMasterAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        isEmailOwner(existing().doctorEmail) ||
+        isEmailOwner(existing().hospitalEmail)
+      );
+      allow delete: if isMasterAdmin() && isValidId(leaveId);
+    }
+
+    // 7. IoT Vitals Readings Collection
+    match /iot_readings/{readingId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().patientUid == request.auth.uid ||
+          isEmailOwner(existing().patientEmail)
+        )
+      );
+      allow create: if isSignedIn() && isValidId(readingId) && isValidIoTReading(incoming());
+      allow update: if isMasterAdmin() && isValidId(readingId) && isValidIoTReading(incoming());
+      allow delete: if isMasterAdmin() && isValidId(readingId);
+    }
+
+    // 8. Driver Safety Telemetry Readings Collection
+    match /driver_readings/{readingId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          existing().driverUid == request.auth.uid ||
+          isEmailOwner(existing().driverEmail)
+        )
+      );
+      allow create: if isSignedIn() && isValidId(readingId) && isValidDriverReading(incoming());
+      allow update: if isMasterAdmin() && isValidId(readingId) && isValidDriverReading(incoming());
+      allow delete: if isMasterAdmin() && isValidId(readingId);
+    }
+
+    // 9. Healthcare IoT Kits Catalog (Public non-PII catalog, Master Admin write)
+    match /healthcare_items/{itemId} {
+      allow read: if true;
+      allow create, update: if isMasterAdmin() && isValidId(itemId) && isValidHealthcareItem(incoming());
+      allow delete: if isMasterAdmin() && isValidId(itemId);
+    }
+
+    // 10. Scheduled Surgeries Collection
+    match /scheduled_surgeries/{surgeryId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && (
+          isEmailOwner(existing().doctorEmail) ||
+          isEmailOwner(existing().hospitalEmail)
+        )
+      );
+      allow create, update: if isSignedIn() && isValidId(surgeryId) && hasValidPayloadSize();
+      allow delete: if isMasterAdmin() && isValidId(surgeryId);
+    }
+
+    // 11. Uploaded Documents Metadata Index
+    match /documents/{docId} {
+      allow read: if isMasterAdmin() || (
+        isSignedIn() && isEmailOwner(existing().userEmail)
+      );
+      allow create, update: if isSignedIn() && isValidId(docId) && hasValidPayloadSize() && (
+        isMasterAdmin() || isEmailOwner(incoming().userEmail)
+      );
+      allow delete: if isMasterAdmin() && isValidId(docId);
+    }
+
+    // 12. Admin Audit Logs (Strictly Locked to Master Admin)
+    match /admin_audit_logs/{logId} {
+      allow read, write: if isMasterAdmin() && isValidId(logId);
+    }
+
+    // 13. Private Storage Metadata (Strictly Owner or Master Admin)
+    match /private_storage/{fileId} {
+      allow read: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isMasterAdmin()
+      );
+      allow create, update: if isSignedIn() && isValidId(fileId) && hasValidPayloadSize() && (
+        incoming().ownerId == request.auth.uid || isMasterAdmin()
+      );
+      allow delete: if isMasterAdmin() && isValidId(fileId);
+    }
+
+    // 14. Public Health Check Document (Prevents 403 console noise on boot)
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

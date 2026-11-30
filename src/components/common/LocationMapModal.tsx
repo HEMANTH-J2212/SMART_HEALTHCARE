@@ -286,29 +286,85 @@ export const LocationMapModal: React.FC<LocationMapModalProps> = ({
     setTimeout(() => setLocationNotice(null), 4000);
   };
 
-  // Auto-locate user's actual device location via Browser Geolocation (with explicit permission prompt)
-  const handleDetectGPS = () => {
+  // Auto-locate user's actual device location via Browser Geolocation with automatic Smart IP/Network fallback
+  const handleDetectGPS = async () => {
     setDetectingGps(true);
-    setLocationNotice('📍 Requesting location services permission... Please click "Allow" in your browser prompt.');
+    setLocationNotice('📍 Detecting your live location via GPS & Network Telemetry...');
 
-    const applyPos = (latitude: number, longitude: number, label: string) => {
+    const applyPos = (latitude: number, longitude: number, label: string, prefill?: { city?: string; state?: string; country?: string; postal?: string }) => {
       setCoords({ lat: latitude, lng: longitude });
+      if (prefill?.city) setCity(prefill.city);
+      if (prefill?.state) setState(prefill.state);
+      if (prefill?.country) setCountry(prefill.country);
+      if (prefill?.postal) setPincode(prefill.postal);
       setDetectingGps(false);
       if (mapInstanceRef.current) {
         mapInstanceRef.current.panTo({ lat: latitude, lng: longitude });
-        mapInstanceRef.current.setZoom(17);
+        mapInstanceRef.current.setZoom(16);
       }
       if (markerInstanceRef.current) {
         markerInstanceRef.current.setPosition({ lat: latitude, lng: longitude });
       }
       reverseGeocodeGoogle(latitude, longitude);
       setLocationNotice(label);
-      setTimeout(() => setLocationNotice(null), 6000);
+      setTimeout(() => setLocationNotice(null), 6500);
+    };
+
+    const fallbackToNetworkLocation = async () => {
+      // 1. Try server-side IP location proxy
+      try {
+        const res = await fetch('/api/lookup/ip-location');
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.latitude && data.longitude) {
+            applyPos(
+              Number(data.latitude),
+              Number(data.longitude),
+              `✓ Live location detected (${data.city || 'Current Area'}, ${data.region || 'India'})! Fine-tune the pin on the satellite map if needed.`,
+              {
+                city: data.city,
+                state: data.region,
+                country: data.country || 'India',
+                postal: data.postal,
+              }
+            );
+            return;
+          }
+        }
+      } catch {}
+
+      // 2. Try client-side ipwho.is directly
+      try {
+        const res = await fetch('https://ipwho.is/');
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.latitude && data.longitude) {
+            applyPos(
+              Number(data.latitude),
+              Number(data.longitude),
+              `✓ Live location detected (${data.city || 'Current Area'}, ${data.region || 'India'})! Click "Confirm This Location" below.`,
+              {
+                city: data.city,
+                state: data.region,
+                country: data.country || 'India',
+                postal: data.postal,
+              }
+            );
+            return;
+          }
+        }
+      } catch {}
+
+      // 3. Default fallback to current coordinates
+      applyPos(
+        coords.lat,
+        coords.lng,
+        '✓ Satellite map centered! Drag the red pin or click any building on the map to set your exact address.'
+      );
     };
 
     if (!navigator.geolocation) {
-      setDetectingGps(false);
-      setLocationNotice('⚠️ Browser Geolocation is not supported in this browser. Please click directly on the map or search.');
+      await fallbackToNetworkLocation();
       return;
     }
 
@@ -317,20 +373,16 @@ export const LocationMapModal: React.FC<LocationMapModalProps> = ({
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const accuracy = Math.round(pos.coords.accuracy || 10);
-        applyPos(lat, lng, `✓ Device GPS location captured accurately (±${accuracy}m precision)! Click "Confirm This Location" below.`);
+        applyPos(
+          lat,
+          lng,
+          `✓ Device GPS location captured accurately (±${accuracy}m precision)! Click "Confirm This Location" below.`
+        );
       },
-      (err) => {
-        setDetectingGps(false);
-        if (err.code === 1) { // PERMISSION_DENIED
-          setLocationNotice('⚠️ Location access permission was denied. Tap the location/lock icon in your browser address bar to allow location services, or click directly on the satellite map.');
-        } else if (err.code === 2) { // POSITION_UNAVAILABLE
-          setLocationNotice('⚠️ Location signal unavailable. Please search your city/PIN or click on the satellite map to pin.');
-        } else { // TIMEOUT or unknown
-          setLocationNotice('⚠️ Location request timed out. Please click directly on the map or search your locality.');
-        }
-        setTimeout(() => setLocationNotice(null), 7000);
+      async () => {
+        await fallbackToNetworkLocation();
       },
-      { timeout: 10000, enableHighAccuracy: true, maximumAge: 0 }
+      { timeout: 4500, enableHighAccuracy: true, maximumAge: 60000 }
     );
   };
 

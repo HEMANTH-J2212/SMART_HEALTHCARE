@@ -2,7 +2,7 @@
   "users": [
     {
       "id": "user-admin-main",
-      "name": "System Admin",
+      "name": "System Admin (aivirtualcare)",
       "email": "aivirtualcare@gmail.com",
       "phone": "+1 (555) 019-2835",
       "role": "admin",
@@ -14,7 +14,7 @@
       "id": "user-hemanth-admin",
       "name": "Hemanth Reddy Chilla",
       "email": "hemanthreddychilla220507@gmail.com",
-      "role": "admin",
+      "role": "patient",
       "status": "active",
       "createdAt": "2026-10-19T13:44:39.096Z"
     }
@@ -121,6 +121,21 @@
   ],
   "kitPayments": [],
   "labTestOrders": [],
+  "userActivityLogs": [
+    {
+      "id": "act-1795939783954-u2cn",
+      "timestamp": "2026-11-29T08:09:43.954Z",
+      "userEmail": "hemanthreddychilla220507@gmail.com",
+      "userName": "Hemanth Reddy Chilla",
+      "userRole": "patient",
+      "action": "GOOGLE_SIGN_IN",
+      "details": "Hemanth Reddy Chilla (PATIENT) signed in via Google account (hemanthreddychilla220507@gmail.com)",
+      "deviceIp": "127.0.0.1",
+      "deviceInfo": "Desktop / PC • Browser",
+      "path": "/api/auth/google-login"
+    }
+  ],
+  "customServerFaqs": null,
   "credentials": [],
-  "lastSaved": "2026-10-22T15:40:56.711Z"
+  "lastSaved": "2026-11-29T08:31:19.310Z"
 }

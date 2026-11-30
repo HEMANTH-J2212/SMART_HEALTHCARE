@@ -58,6 +58,7 @@ import { PrescriptionModal } from '../prescriptions/PrescriptionModal';
 import { syncUserToFirestore } from '../../services/firestoreSync';
 import { RegistrationPageView } from '../registration/RegistrationPageView';
 import { INDIA_STATES, INDIA_DISTRICTS, fetchIndiaPincodeDetails } from '../../utils/indiaLocations';
+import { broadcastEcosystemChange, subscribeToEcosystemSync, mergeLiveRecordsById } from '../../services/realtimeSync';
 
 export const isAppointmentSlotCompleted = (dateStr: string, timeSlotStr: string): boolean => {
   try {
@@ -551,11 +552,77 @@ export const DoctorDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [doctorId]);
+    const unsub = subscribeToEcosystemSync({
+      topics: ['users', 'emergencies', 'appointments', 'prescriptions', 'approvals', 'profile'],
+      firestoreCollections: [
+        'appointments',
+        'emergency_alerts',
+        'patient_requests',
+        'prescriptions',
+        'doctor_leaves',
+        'users',
+      ],
+      userContext: user,
+      pollIntervalMs: 8000,
+      onFirestoreSnapshot: (colName, docs) => {
+        if (colName === 'appointments' && docs.length > 0) {
+          const myApts = (docs as Appointment[]).filter((a) => !a.doctorId || a.doctorId === doctorId);
+          if (myApts.length > 0) {
+            setAppointments((prev) => mergeLiveRecordsById(prev, myApts));
+          }
+        } else if (colName === 'emergency_alerts' && docs.length > 0) {
+          setEmergencies((prev) =>
+            mergeLiveRecordsById(
+              prev,
+              docs as EmergencyAlert[],
+              (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+            )
+          );
+        } else if (colName === 'patient_requests' && docs.length > 0) {
+          const myReqs = (docs as PatientDoctorRequest[]).filter(
+            (r) => !r.doctorId || r.doctorId === doctorId
+          );
+          if (myReqs.length > 0) {
+            setPatientRequests((prev) => mergeLiveRecordsById(prev, myReqs));
+          }
+        } else if (colName === 'prescriptions' && docs.length > 0) {
+          const myRx = (docs as Prescription[]).filter((rx) => !rx.doctorId || rx.doctorId === doctorId);
+          if (myRx.length > 0) {
+            setDoctorPrescriptions((prev) => mergeLiveRecordsById(prev, myRx));
+          }
+        } else if (colName === 'doctor_leaves' && docs.length > 0) {
+          const myLeaves = (docs as DoctorLeaveRequest[]).filter(
+            (l) => !l.doctorId || l.doctorId === doctorId
+          );
+          if (myLeaves.length > 0) {
+            setDoctorLeaves((prev) => mergeLiveRecordsById(prev, myLeaves));
+          }
+        }
+      },
+      onSync: (topic) => {
+        if (topic === 'profile' && refreshUser) {
+          void refreshUser();
+        }
+        void loadData();
+      },
+    });
+    return () => unsub();
+  }, [doctorId, user?.email]);
+
+  const handleManualDoctorRefresh = async () => {
+    await Promise.all([refreshUser ? refreshUser() : Promise.resolve(), loadData()]);
+    setActionNotice('✅ Doctor portal, patient requests, appointments, and emergencies refreshed!');
+    setTimeout(() => setActionNotice(null), 3500);
+  };
 
   const handleUpdateAppointment = async (aptId: string, status: 'approved' | 'rejected' | 'completed', reason?: string) => {
+    // Optimistic immediate UI update
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === aptId ? { ...a, status, rejectionReason: reason || a.rejectionReason } : a))
+    );
     try {
       await api.updateAppointmentStatus(doctorId, aptId, status, reason);
+      broadcastEcosystemChange('appointments', { aptId, status, doctorId });
       setActionNotice(
         status === 'approved'
           ? 'Appointment approved! Patient has been notified.'
@@ -1216,7 +1283,7 @@ export const DoctorDashboard: React.FC = () => {
             </div>
 
             <button
-              onClick={loadData}
+              onClick={handleManualDoctorRefresh}
               disabled={loading}
               className="p-2.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
             >

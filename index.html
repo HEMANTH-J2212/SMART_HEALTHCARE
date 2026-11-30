@@ -3,19 +3,160 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Smart Health Management & Accident Prevention Ecosystem</title>
-    <meta name="description" content="AI & IoT-based smart healthcare ecosystem connecting patients, doctors, hospitals, and admins with Gemini risk detection, morning health check routine, driver safety, and emergency response." />
-    <meta property="og:title" content="Smart Health Management & Accident Prevention Ecosystem" />
-    <meta property="og:description" content="AI & IoT-based smart healthcare ecosystem connecting patients, doctors, hospitals, and admins with Gemini risk detection, morning health check routine, driver safety, and emergency response." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="shortcut icon" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <link id="canonical-link" rel="canonical" href="https://shm-systems.org/" />
+    <title>Smart Health Management &amp; Accident Prevention Ecosystem</title>
+    <meta
+      id="meta-description"
+      name="description"
+      content="Clinical healthcare organization and road accident prevention network connecting patients, NMC-registered doctors, and accredited hospitals with 24x7 IoT vital telemetry and trauma dispatch."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#0f766e" />
+
+    <!-- OpenGraph Social Share Tags -->
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Smart Health Management &amp; Accident Prevention Ecosystem" />
+    <meta id="og-url" property="og:url" content="https://shm-systems.org/" />
+    <meta
+      id="og-title"
+      property="og:title"
+      content="Smart Health Management &amp; Accident Prevention Ecosystem"
+    />
+    <meta
+      id="og-description"
+      property="og:description"
+      content="Clinical healthcare organization and road accident prevention network connecting patients, NMC-registered doctors, and accredited hospitals with 24x7 IoT vital telemetry and trauma dispatch."
+    />
+    <meta property="og:image" content="https://shm-systems.org/og-social-card.svg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Smart Health Management and Accident Prevention Ecosystem — 24x7 IoT Vital Telemetry, NMC-Verified Hospital Network, and Emergency Trauma Dispatch"
+    />
+
+    <!-- Twitter / X Social Share Card Tags -->
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <meta
+      id="twitter-title"
+      name="twitter:title"
+      content="Smart Health Management &amp; Accident Prevention Ecosystem"
+    />
+    <meta
+      id="twitter-description"
+      name="twitter:description"
+      content="Clinical healthcare organization and road accident prevention network connecting patients, NMC-registered doctors, and accredited hospitals with 24x7 IoT vital telemetry and trauma dispatch."
+    />
+    <meta name="twitter:image" content="https://shm-systems.org/og-social-card.svg" />
+    <meta
+      name="twitter:image:alt"
+      content="Smart Health Management and Accident Prevention Ecosystem — 24x7 IoT Vital Telemetry, NMC-Verified Hospital Network, and Emergency Trauma Dispatch"
+    />
+
+    <!-- Schema.org Structured Data & LocalBusiness / MedicalOrganization Schema -->
+    <script id="schema-jsonld" type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": ["MedicalOrganization", "LocalBusiness", "EmergencyService"],
+            "@id": "https://shm-systems.org/#organization",
+            "name": "Smart Health Management & Accident Prevention Ecosystem",
+            "alternateName": "SHM Clinical Network",
+            "url": "https://shm-systems.org/",
+            "logo": "https://shm-systems.org/favicon.svg",
+            "image": "https://shm-systems.org/og-social-card.svg",
+            "description": "Clinical healthcare organization and road accident prevention platform providing 24x7 wearable IoT vital sign telemetry, accredited hospital ICU/bed directories, OPD and video consultations, and automated trauma SOS dispatch.",
+            "telephone": "+1-800-555-9111",
+            "email": "aivirtualcare@gmail.com",
+            "priceRange": "₹₹",
+            "currenciesAccepted": "INR, USD",
+            "paymentAccepted": "UPI, Credit Card, Debit Card, Cashless Insurance TPA, Ayushman Bharat PM-JAY",
+            "address": {
+              "@type": "PostalAddress",
+              "streetAddress": "Jubilee Hills Medical Enclave, Road No. 36",
+              "addressLocality": "Hyderabad",
+              "addressRegion": "Telangana",
+              "postalCode": "500033",
+              "addressCountry": "IN"
+            },
+            "geo": {
+              "@type": "GeoCoordinates",
+              "latitude": 17.4326,
+              "longitude": 78.4071
+            },
+            "openingHoursSpecification": [
+              {
+                "@type": "OpeningHoursSpecification",
+                "dayOfWeek": [
+                  "Monday",
+                  "Tuesday",
+                  "Wednesday",
+                  "Thursday",
+                  "Friday",
+                  "Saturday",
+                  "Sunday"
+                ],
+                "opens": "00:00",
+                "closes": "23:59"
+              }
+            ],
+            "medicalSpecialty": [
+              "Cardiovascular",
+              "Emergency",
+              "Neurology",
+              "Pulmonary",
+              "PrimaryCare"
+            ],
+            "sameAs": [
+              "https://shm-systems.org/about-us",
+              "https://shm-systems.org/privacy-policy",
+              "https://shm-systems.org/terms-and-conditions"
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://shm-systems.org/#website",
+            "url": "https://shm-systems.org/",
+            "name": "Smart Health Management & Accident Prevention Ecosystem",
+            "publisher": {
+              "@id": "https://shm-systems.org/#organization"
+            },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://shm-systems.org/?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://shm-systems.org/#webapp",
+            "name": "Smart Health Management & Accident Prevention Ecosystem",
+            "url": "https://shm-systems.org/",
+            "applicationCategory": "HealthApplication",
+            "operatingSystem": "Web, iOS, Android",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "INR"
+            }
+          }
+        ]
+      }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
   </head>
-  <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen selection:bg-teal-500 selection:text-white">
+  <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen selection:bg-teal-600 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-
