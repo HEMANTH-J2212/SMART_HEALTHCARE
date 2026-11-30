@@ -8,22 +8,28 @@ import {
   onAuthStateChanged,
   User as FirebaseUser
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  doc,
+  getDocFromServer,
+  Firestore,
+} from 'firebase/firestore';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 /**
- * Active Provisioned Firebase Configuration loaded from `firebase-applet-config.json`.
+ * Active Provisioned Firebase Configuration loaded authoritatively from `firebase-applet-config.json`.
  * Project ID: `total-freedom-z48x0`
  * Auth Domain: `total-freedom-z48x0.firebaseapp.com`
  * Firestore Database ID: `ai-studio-smarthealthmanag-a9377bd3-31c0-4b17-bacd-4c37880f767d`
  */
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
+  apiKey: firebaseAppletConfig.apiKey,
+  authDomain: firebaseAppletConfig.authDomain,
+  projectId: firebaseAppletConfig.projectId,
+  storageBucket: firebaseAppletConfig.storageBucket,
+  messagingSenderId: firebaseAppletConfig.messagingSenderId,
+  appId: firebaseAppletConfig.appId,
   measurementId: firebaseAppletConfig.measurementId || '',
   oAuthClientId: firebaseAppletConfig.oAuthClientId || '',
   firestoreDatabaseId: firebaseAppletConfig.firestoreDatabaseId
@@ -50,9 +56,24 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 export const smartHealthAuth = auth;
 
-// 3. Initialize Firebase Cloud Firestore with provisioned database ID
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const smartHealthDb = db;
+// 3. Initialize Firebase Cloud Firestore with provisioned database ID & long-polling transport
+// (prevents WebChannel proxy/iframe "client is offline" errors while keeping full real-time onSnapshot)
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance();
+export const smartHealthDb: Firestore = db;
 
 // Track live Authorized Domains for the active Firebase Auth project
 let liveAuthorizedDomains: string[] = [
