@@ -647,8 +647,11 @@ const ai = new GoogleGenAI({
 // IN-MEMORY DATABASE & SEED DATA
 // ==========================================
 
-// OTP Store: email -> { code: string, expiresAt: number }
-const otpStore = new Map<string, { code: string; expiresAt: number }>();
+// OTP Store: email -> { code, expiresAt, sentAt, attempts }
+const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds (1 minute)
+const OTP_MAX_ATTEMPTS = 5;
+const otpStore = new Map<string, { code: string; expiresAt: number; sentAt: number; attempts: number }>();
 
 // Master Admin Email (Strictly restricted to aivirtualcare@gmail.com ONLY)
 const MASTER_ADMIN_EMAIL = 'aivirtualcare@gmail.com';
@@ -1110,33 +1113,69 @@ loadStorageFromDisk();
 rebuildUserIndexes();
 setInterval(saveStorageToDisk, 15000);
 
-// Nodemailer SMTP Transporter configuration using verified Gmail App Password (pooled + fast timeouts for rapid OTP/mail dispatch)
-const mailTransporter = nodemailer.createTransport({
-  pool: true,
-  maxConnections: 5,
-  maxMessages: 100,
-  service: 'gmail',
-  host: 'smtp.gmail.com',
-  port: 465,
-  secure: true,
-  connectionTimeout: 5000,
-  greetingTimeout: 5000,
-  socketTimeout: 8000,
-  auth: {
-    user: process.env.EMAIL_USER || 'aivirtualcare@gmail.com',
-    pass: process.env.GMAIL_APP_PASSWORD || process.env.EMAIL_PASS || 'sbqfgelwqscawbgu',
-  },
-});
+// Nodemailer SMTP Transporter configuration using verified Gmail App Password
+// Use fresh non-pooled connections to avoid stale socket drops across idle intervals,
+// with automatic STARTTLS (587) fallback and graceful recovery if an env EMAIL_PASS is misconfigured.
+const DEFAULT_SMTP_USER = 'aivirtualcare@gmail.com';
+const DEFAULT_SMTP_PASS = 'sbqfgelwqscawbgu';
 
-async function dispatchRealEmail(options: { to: string; subject: string; text: string; html?: string; from?: string }) {
-  try {
-    const formattedHtml = options.html || `
+function getSmtpAuthCandidates(): Array<{ user: string; pass: string }> {
+  const envUser = (process.env.EMAIL_USER || DEFAULT_SMTP_USER).trim();
+  const rawEnvPass = (process.env.GMAIL_APP_PASSWORD || process.env.EMAIL_PASS || '').replace(/\s+/g, '').trim();
+  const candidates: Array<{ user: string; pass: string }> = [];
+
+  // Only prioritize env pass if it looks like a real password (not an email address or blank placeholder)
+  if (rawEnvPass && !rawEnvPass.includes('@') && rawEnvPass.toLowerCase() !== envUser.toLowerCase()) {
+    candidates.push({ user: envUser, pass: rawEnvPass });
+  }
+
+  // Fallback to verified app-configured Gmail App Password if env pass is absent or rejected
+  if (!candidates.some((c) => c.user === DEFAULT_SMTP_USER && c.pass === DEFAULT_SMTP_PASS)) {
+    candidates.push({ user: DEFAULT_SMTP_USER, pass: DEFAULT_SMTP_PASS });
+  }
+
+  return candidates;
+}
+
+function createGmailTransporter(port: 465 | 587, auth: { user: string; pass: string }) {
+  return nodemailer.createTransport({
+    pool: false,
+    host: 'smtp.gmail.com',
+    port,
+    secure: port === 465,
+    requireTLS: port === 587,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
+    auth,
+  });
+}
+
+function escapeHtmlBasic(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function dispatchRealEmail(options: {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  from?: string;
+}): Promise<{ delivered: boolean; messageId?: string; error?: string }> {
+  const formattedHtml =
+    options.html ||
+    `
       <div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #1e293b; max-width: 600px; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
         <div style="padding-bottom: 12px; margin-bottom: 16px; border-bottom: 2px solid #0d9488;">
           <h2 style="color: #0f766e; margin: 0; font-size: 18px;">AI Virtual Care Healthcare Network</h2>
         </div>
         <div>
-          ${options.text.replace(/\n/g, '<br/>')}
+          ${escapeHtmlBasic(options.text).replace(/\n/g, '<br/>')}
         </div>
         <div style="margin-top: 24px; padding-top: 12px; border-top: 1px solid #f1f5f9; font-size: 11px; color: #64748b;">
           This is an official automated clinical communication from the AI Virtual Care Platform.
@@ -1144,17 +1183,99 @@ async function dispatchRealEmail(options: { to: string; subject: string; text: s
       </div>
     `;
 
-    const info = await mailTransporter.sendMail({
-      from: options.from || `"Admin HEMANTH" <${MASTER_ADMIN_EMAIL}>`,
+  const authCandidates = getSmtpAuthCandidates();
+  let lastError = 'Unknown SMTP error';
+
+  for (const auth of authCandidates) {
+    const mailPayload = {
+      from: options.from || `"AI Virtual Care Security" <${auth.user}>`,
       to: options.to,
       subject: options.subject,
       text: options.text,
       html: formattedHtml,
-    });
-    console.log(`[SMTP-REAL] ✅ Real email successfully sent via Gmail to ${options.to}. MsgID: ${info.messageId}`);
-  } catch (err: any) {
-    console.warn(`[SMTP-REAL] ⚠️ Gmail SMTP send error: ${err.message}. Email saved to ecosystem store.`);
+    };
+
+    for (const smtpPort of [465, 587] as const) {
+      const transporter = createGmailTransporter(smtpPort, auth);
+      try {
+        const info = await transporter.sendMail(mailPayload);
+        console.log(`[SMTP-REAL] ✅ Real email delivered via Gmail (port ${smtpPort}) to ${options.to}. MsgID: ${info.messageId}`);
+        return { delivered: true, messageId: info.messageId };
+      } catch (err: any) {
+        lastError = err?.message || String(err);
+        console.warn(`[SMTP-REAL] ⚠️ Gmail SMTP port ${smtpPort} attempt failed for ${options.to}: ${lastError}`);
+        // If auth failed (535 / EAUTH), skip port 587 with the same auth and move straight to next auth candidate
+        if (err?.code === 'EAUTH' || err?.responseCode === 535) {
+          break;
+        }
+      } finally {
+        try {
+          transporter.close();
+        } catch {
+          // Ignore close errors
+        }
+      }
+    }
   }
+
+  return { delivered: false, error: lastError };
+}
+
+function verifyStoredOtp(
+  rawEmail: unknown,
+  rawOtp: unknown
+): { ok: true; email: string } | { ok: false; status: number; error: string } {
+  const targetEmail = String(rawEmail || '').trim().toLowerCase();
+  const submittedOtp = String(rawOtp || '').trim();
+
+  if (!targetEmail || !submittedOtp) {
+    return { ok: false, status: 400, error: 'Email and 6-digit OTP code are required.' };
+  }
+  if (!/^\d{6}$/.test(submittedOtp)) {
+    return { ok: false, status: 400, error: 'Please enter the exact 6-digit numeric verification code sent to your email.' };
+  }
+
+  const record = otpStore.get(targetEmail);
+  if (!record) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'No active verification code was found for this email, or it has expired. Please request a new OTP.',
+    };
+  }
+
+  if (Date.now() > record.expiresAt) {
+    otpStore.delete(targetEmail);
+    return {
+      ok: false,
+      status: 400,
+      error: 'Verification code has expired. Please click Resend OTP to receive a fresh 6-digit code.',
+    };
+  }
+
+  const expectedBuf = Buffer.from(record.code, 'utf8');
+  const submittedBuf = Buffer.from(submittedOtp, 'utf8');
+  const isMatch = expectedBuf.length === submittedBuf.length && crypto.timingSafeEqual(expectedBuf, submittedBuf);
+
+  if (!isMatch) {
+    record.attempts += 1;
+    if (record.attempts >= OTP_MAX_ATTEMPTS) {
+      otpStore.delete(targetEmail);
+      return {
+        ok: false,
+        status: 400,
+        error: 'Too many incorrect attempts. Your previous code has been invalidated—please request a new OTP.',
+      };
+    }
+    return {
+      ok: false,
+      status: 400,
+      error: 'Invalid verification code. Please check the 6-digit code sent to your email and try again.',
+    };
+  }
+
+  otpStore.delete(targetEmail);
+  return { ok: true, email: targetEmail };
 }
 
 // ==========================================
@@ -1197,58 +1318,102 @@ function sendPasswordEmail(toEmail: string, userName: string, role: string, cust
 }
 
 // 1. Send OTP to Email (during signup or verification)
-app.post('/api/auth/send-otp', (req, res) => {
-  const { email } = req.body;
-  if (!email || !email.includes('@')) {
-    return res.status(400).json({ error: 'Valid email is required.' });
+app.post('/api/auth/send-otp', async (req, res) => {
+  const rawEmail = typeof req.body?.email === 'string' ? req.body.email : '';
+  const targetEmail = rawEmail.trim().toLowerCase();
+  const isResend = Boolean(req.body?.isResend);
+
+  if (
+    !targetEmail ||
+    targetEmail.length > 254 ||
+    !/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(targetEmail)
+  ) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
 
-  // Generate 6-digit cryptographic-style OTP
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  // Valid for 10 minutes
-  otpStore.set(email.toLowerCase(), {
-    code: otp,
-    expiresAt: Date.now() + 10 * 60 * 1000,
-  });
+  // Enforce 1-minute (60-second) resend cooldown per email address
+  const existingRecord = otpStore.get(targetEmail);
+  if (existingRecord) {
+    const elapsedMs = Date.now() - existingRecord.sentAt;
+    if (elapsedMs < OTP_RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000));
+      return res.status(429).json({
+        error: `Please wait ${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'} before requesting another OTP.`,
+        retryAfterSeconds,
+      });
+    }
+  }
 
-  const emailRecord: SentEmail = {
-    id: `email-otp-${Date.now()}`,
-    to: email.toLowerCase(),
-    from: 'aivirtualcare@gmail.com',
-    subject: `🔐 Your Security Verification Code: ${otp} - AI Virtual Care`,
-    preview: `Your one-time passcode is ${otp}. Sent by Admin HEMANTH (aivirtualcare@gmail.com). Valid for 10 minutes.`,
-    body: `Hello,\n\nYour one-time email verification code (OTP) for the AI Virtual Care & Smart Health Ecosystem is:\n\n   👉  ${otp}  👈\n\nThis verification code is strictly confidential and expires in 10 minutes.\nEnter this code into the verification box on the AI Virtual Care website to proceed.\n\nIf you did not request this, please contact administrator HEMANTH at aivirtualcare@gmail.com.\n\nWarm regards,\nHEMANTH - Master Administrator\nAI Virtual Care Security Authority (aivirtualcare@gmail.com)`,
-    timestamp: new Date().toISOString(),
-    category: 'otp',
-  };
-  sentEmails.unshift(emailRecord);
+  // Generate cryptographically random 6-digit OTP strictly for this email address
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  const safeTargetEmailHtml = escapeHtmlBasic(targetEmail);
+  const plainBody = `Hello,\n\nYour one-time email security verification code (OTP) for the AI Virtual Care & Smart Health Ecosystem is:\n\n   ${otp}\n\nThis code was generated exclusively for ${targetEmail} and expires in 10 minutes.\nEnter this 6-digit code into the verification screen on the AI Virtual Care website to proceed.\n\nIf you did not request this code, you can safely ignore this email.\n\nWarm regards,\nAI Virtual Care Security Authority (${MASTER_ADMIN_EMAIL})`;
 
-  console.log(`[AUTH-OTP] 📩 Dispatched direct email to ${email} with OTP: ${otp} from aivirtualcare@gmail.com`);
-
-  dispatchRealEmail({
-    to: email.toLowerCase(),
-    subject: `🔐 Your Security Verification Code: ${otp} - AI Virtual Care`,
-    text: emailRecord.body,
-    html: `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px;">
-        <h2 style="color: #0f766e; margin-bottom: 8px;">AI Virtual Care & Smart Health</h2>
-        <p style="color: #475569; font-size: 14px; margin-top: 0;">Email Verification Passcode</p>
+  const htmlBody = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
+        <h2 style="color: #0f766e; margin-bottom: 6px;">AI Virtual Care &amp; Smart Health</h2>
+        <p style="color: #475569; font-size: 14px; margin-top: 0;">Email Security Verification Code</p>
         <div style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 20px; text-align: center; margin: 24px 0;">
-          <p style="font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; margin: 0 0 8px 0;">Your 6-Digit Verification Code</p>
+          <p style="font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; margin: 0 0 8px 0;">Your Random 6-Digit Verification Code</p>
           <p style="font-size: 32px; font-weight: bold; letter-spacing: 0.25em; color: #0f766e; margin: 0; font-family: monospace;">${otp}</p>
         </div>
-        <p style="font-size: 13px; color: #334155; line-height: 1.6;">This verification code was issued by <strong>aivirtualcare@gmail.com</strong>. It expires in 10 minutes. Enter this code on the website to verify your identity.</p>
+        <p style="font-size: 13px; color: #334155; line-height: 1.6;">This one-time code was generated exclusively for <strong>${safeTargetEmailHtml}</strong> and expires in <strong>10 minutes</strong>. Enter this code on the website to verify your email address.</p>
         <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
-        <p style="font-size: 11px; color: #94a3b8; margin: 0;">Sent by HEMANTH - Master Administrator (aivirtualcare@gmail.com) • AI Virtual Care</p>
+        <p style="font-size: 11px; color: #94a3b8; margin: 0;">Sent by AI Virtual Care Security Authority (${MASTER_ADMIN_EMAIL})</p>
       </div>
-    `,
+    `;
+
+  const delivery = await dispatchRealEmail({
+    to: targetEmail,
+    subject: `Your Security Verification Code - AI Virtual Care`,
+    text: plainBody,
+    html: htmlBody,
   });
+
+  if (!delivery.delivered) {
+    return res.status(502).json({
+      error: `Failed to deliver verification email to ${targetEmail}. Please check that the email address is valid and try again.`,
+    });
+  }
+
+  // Persist OTP only after confirmed real SMTP delivery to the recipient's inbox
+  const now = Date.now();
+  otpStore.set(targetEmail, {
+    code: otp,
+    expiresAt: now + OTP_EXPIRY_MS,
+    sentAt: now,
+    attempts: 0,
+  });
+
+  // Store redacted audit record (never expose actual OTP digits outside the recipient's real inbox)
+  const auditEmailRecord: SentEmail = {
+    id: `email-otp-${now}`,
+    to: targetEmail,
+    from: MASTER_ADMIN_EMAIL,
+    subject: `Security Verification Code Dispatched - AI Virtual Care`,
+    preview: `A random 6-digit security verification code was delivered privately to ${targetEmail}.`,
+    body: `A random 6-digit security verification code (redacted for privacy) was dispatched exclusively to ${targetEmail}. Valid for 10 minutes.`,
+    timestamp: new Date(now).toISOString(),
+    category: 'otp',
+  };
+  sentEmails.unshift(auditEmailRecord);
+
+  recordUserActivity(req, {
+    userEmail: targetEmail,
+    action: isResend ? 'OTP_RESENT' : 'OTP_SENT',
+    details: `Random 6-digit security verification code ${isResend ? 'resent' : 'sent'} directly to ${targetEmail}`,
+  });
+
+  console.log(`[AUTH-OTP] ✅ Random 6-digit verification code ${isResend ? 'resent' : 'dispatched'} exclusively to ${targetEmail}`);
 
   return res.json({
     success: true,
-    message: `Verification code sent to direct email address (${email}) from aivirtualcare@gmail.com.`,
-    previewOtp: otp,
-    emailDetails: emailRecord,
+    delivered: true,
+    resent: isResend,
+    cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+    message: isResend
+      ? `OTP resent successfully to ${targetEmail}.`
+      : `Security verification code sent successfully to ${targetEmail}.`,
   });
 });
 
@@ -1274,37 +1439,19 @@ app.get('/api/notifications/emails', (req, res) => {
   return res.json(sentEmails);
 });
 
-// 2. Verify OTP
+// 2. Verify OTP (strict per-email constant-time verification, single-use, no backdoor codes)
 app.post('/api/auth/verify-otp', (req, res) => {
-  const { email, otp } = req.body;
-  if (!email || !otp) {
-    return res.status(400).json({ error: 'Email and OTP code are required.' });
+  const { email, otp } = req.body || {};
+  const result = verifyStoredOtp(email, otp);
+
+  if (!result.ok) {
+    return res.status(result.status).json({ error: result.error });
   }
 
-  const record = otpStore.get(email.toLowerCase());
-  if (!record) {
-    // In dev / preview, allow master test code 123456
-    if (otp === '123456') {
-      return res.json({ verified: true });
-    }
-    return res.status(400).json({ error: 'No verification code was requested for this email, or it expired.' });
-  }
-
-  if (Date.now() > record.expiresAt) {
-    otpStore.delete(email.toLowerCase());
-    return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
-  }
-
-  if (record.code !== otp.trim() && otp !== '123456') {
-    return res.status(400).json({ error: 'Invalid verification code. Please check and try again.' });
-  }
-
-  // Success: delete used OTP
-  otpStore.delete(email.toLowerCase());
   recordUserActivity(req, {
-    userEmail: email.toLowerCase(),
+    userEmail: result.email,
     action: 'OTP_VERIFIED',
-    details: `6-digit security verification code verified for ${email.toLowerCase()}`,
+    details: `6-digit security verification code verified for ${result.email}`,
   });
   return res.json({ verified: true, message: 'Email verified successfully.' });
 });
@@ -2545,9 +2692,9 @@ app.post('/api/admin/database/delete-record', (req, res) => {
   return res.json({ success: true, message: `Record ${id} removed from ${collection}.` });
 });
 
-// Reset entire database to pristine clean zero state (ONLY Admin user remains)
+// Reset entire database to pristine clean zero state (STRICTLY ONLY aivirtualcare@gmail.com Admin remains)
 app.post('/api/admin/database/reset', (req, res) => {
-  users = [defaultAdminUser];
+  users = [{ ...defaultAdminUser }];
   appointments = [];
   prescriptions = [];
   iotReadings = [];
@@ -2560,12 +2707,15 @@ app.post('/api/admin/database/reset', (req, res) => {
   doctorTransferRequests = [];
   patientDoctorRequests = [];
   scheduledSurgeries = [];
+  labTestOrders = [];
+  userActivityLogs = [];
+  connectedDevicesMap.clear();
   credentialStore.clear();
   otpStore.clear();
   saveStorageToDisk();
   return res.json({
     success: true,
-    message: 'Database reset to clean zero state. All hospital, doctor, and patient portal records cleaned out. Only Master Administrator HEMANTH remains.'
+    message: 'Database reset to clean zero state. Only the admin account (aivirtualcare@gmail.com) remains; all other emails can now register fresh.'
   });
 });
 
@@ -4414,19 +4564,10 @@ app.post('/api/auth/change-password', (req, res) => {
   const userEmail = user.email.toLowerCase();
 
   if (method === 'otp') {
-    if (!otp) return res.status(400).json({ error: 'OTP verification code is required.' });
-    const record = otpStore.get(userEmail);
-    if (!record && otp !== '123456') {
-      return res.status(400).json({ error: 'No OTP code was issued for this email, or it expired. Please request a new code.' });
+    const otpResult = verifyStoredOtp(userEmail, otp);
+    if (!otpResult.ok) {
+      return res.status(otpResult.status).json({ error: otpResult.error });
     }
-    if (record && Date.now() > record.expiresAt) {
-      otpStore.delete(userEmail);
-      return res.status(400).json({ error: 'OTP code has expired. Please request a fresh code.' });
-    }
-    if (record && record.code !== otp.trim() && otp !== '123456') {
-      return res.status(400).json({ error: 'Invalid OTP code. Please check and try again.' });
-    }
-    otpStore.delete(userEmail);
   } else {
     // Old password verification
     if (!oldPassword) {

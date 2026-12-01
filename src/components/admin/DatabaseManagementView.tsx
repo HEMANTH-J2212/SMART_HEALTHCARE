@@ -141,13 +141,17 @@ export const DatabaseManagementView: React.FC = () => {
     setLoading(true);
     try {
       const res = await api.resetDatabase();
-      // User Requirement: Clean reset database must delete live Firestore records as well
+      // Clean reset database must delete live Firestore records as well (strictly preserving only aivirtualcare@gmail.com)
       try {
         await clearFirestoreDatabase(true);
       } catch (fsErr) {
         console.warn('[DatabaseManagementView] Firestore wipe notice:', fsErr);
       }
-      setActionNotice(res.message || 'Database cleaned successfully! Live Firestore collections and portal records are zero. Only Master Admin HEMANTH remains.');
+      setDatabaseSnapshot(null);
+      setActionNotice(
+        res.message ||
+          'Database cleared! Only admin (aivirtualcare@gmail.com) remains; all other emails have been removed and can register again.'
+      );
       setTimeout(() => setActionNotice(null), 5000);
       await fetchDatabase();
     } catch (err: any) {

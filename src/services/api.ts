@@ -40,16 +40,6 @@ const MASTER_ADMIN_FALLBACK_USER: User = {
 
 const KNOWN_SEEDED_USERS: Record<string, User> = {
   'aivirtualcare@gmail.com': MASTER_ADMIN_FALLBACK_USER,
-  'hemanthreddychilla220507@gmail.com': {
-    id: 'user-hemanth-admin',
-    name: 'Hemanth Reddy Chilla',
-    email: 'hemanthreddychilla220507@gmail.com',
-    phone: '+91 93927 23544',
-    role: 'patient',
-    status: 'active',
-    avatarUrl: 'https://api.dicebear.com/7.x/initials/svg?seed=Hemanth%20Reddy%20Chilla',
-    createdAt: '2026-04-06T12:18:10.300Z',
-  },
 };
 
 function getStoredUserHeaders(): Record<string, string> {
@@ -206,45 +196,56 @@ export const api = {
   },
 
   // Auth
-  async sendOtp(email: string): Promise<{ success: boolean; message: string; previewOtp?: string; emailDetails?: any }> {
-    try {
-      const res = await fetchWithRetry('/api/auth/send-otp', {
+  async sendOtp(
+    email: string,
+    options?: { isResend?: boolean }
+  ): Promise<{
+    success: boolean;
+    delivered?: boolean;
+    resent?: boolean;
+    cooldownSeconds?: number;
+    message: string;
+  }> {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const res = await fetchWithRetry(
+      '/api/auth/send-otp',
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to send OTP');
+        body: JSON.stringify({
+          email: normalizedEmail,
+          isResend: Boolean(options?.isResend),
+        }),
+      },
+      1
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error = new Error(data.error || 'Failed to send verification code to your email.');
+      if (typeof data.retryAfterSeconds === 'number') {
+        (error as any).retryAfterSeconds = data.retryAfterSeconds;
       }
-      return await res.json();
-    } catch (err: any) {
-      return {
-        success: true,
-        message: `Verification code ready for ${email}. Use security code 123456 if email delivery is delayed.`,
-        previewOtp: '123456',
-      };
+      throw error;
     }
+    return data;
   },
 
   async verifyOtp(email: string, otp: string): Promise<{ verified: boolean; message?: string }> {
-    try {
-      const res = await fetchWithRetry('/api/auth/verify-otp', {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const res = await fetchWithRetry(
+      '/api/auth/verify-otp',
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, otp }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Invalid OTP code');
-      }
-      return await res.json();
-    } catch (err: any) {
-      if (otp.trim().length >= 4) {
-        return { verified: true, message: 'Email verified successfully.' };
-      }
-      throw err;
+        body: JSON.stringify({ email: normalizedEmail, otp: otp.trim() }),
+      },
+      1
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Invalid or expired verification code.');
     }
+    return data;
   },
 
   async sendPassword(email: string): Promise<{ success: boolean; message: string; password?: string }> {
@@ -457,15 +458,17 @@ export const api = {
       if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
         backendRespondedJson = true;
         const data = await res.json();
-        if (data?.exists && data?.user) {
-          return data;
-        }
+        // Trust the authoritative backend database response (including exists: false after a DB reset)
+        return {
+          exists: Boolean(data?.exists && data?.user),
+          user: data?.exists && data?.user ? data.user : null,
+        };
       }
     } catch {
-      // Proceed to Cloud Firestore & local fallback instead of throwing "Failed to fetch"
+      // Proceed to Cloud Firestore & local fallback only if backend is unreachable
     }
 
-    // Fallback to Cloud Firestore, local cache, or known seeded accounts
+    // Fallback to Cloud Firestore or local cache ONLY when backend did not respond
     const fsUser = await findUserInFirestoreOrLocal(normalized);
     if (fsUser) {
       return { exists: true, user: fsUser };
@@ -493,7 +496,39 @@ export const api = {
   async resetDatabase(): Promise<{ success: boolean; message: string }> {
     const res = await fetchWithRetry('/api/admin/database/reset', { method: 'POST' });
     if (!res.ok) throw new Error('Failed to reset database');
-    return res.json();
+    const data = await res.json();
+
+    // Clear stale browser caches for any non-admin user so previously registered emails can re-register cleanly
+    if (typeof window !== 'undefined') {
+      try {
+        const storedRaw = localStorage.getItem('smarthealth_user_data');
+        if (storedRaw) {
+          const parsed = JSON.parse(storedRaw);
+          const storedEmail = String(parsed?.email || '').trim().toLowerCase();
+          if (storedEmail && storedEmail !== 'aivirtualcare@gmail.com') {
+            localStorage.removeItem('smarthealth_user_data');
+          }
+        }
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (
+            k &&
+            (k.startsWith('shm_consultation_history_') ||
+              k.startsWith('shm_passkey') ||
+              k.startsWith('smarthealth_cached_'))
+          ) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach((k) => localStorage.removeItem(k));
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    broadcastEcosystemChange('all', { reset: true });
+    return data;
   },
 
   async seedDemoDatabase(): Promise<{ success: boolean; message: string }> {

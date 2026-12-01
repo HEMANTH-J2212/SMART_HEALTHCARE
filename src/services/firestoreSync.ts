@@ -198,22 +198,17 @@ export async function deleteFirestoreRecord(collectionName: string, id: string):
 
 /**
  * Clean & Reset all collections in Cloud Firestore to zero state.
- * Preserves Master Administrator in 'Admin' and 'users'.
+ * Preserves STRICTLY ONLY the Master Administrator email (`aivirtualcare@gmail.com`).
  */
 export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Promise<{ success: boolean; deletedCount: number; error?: string }> {
+  userEmailIndex.clear();
   if (!db) return { success: false, deletedCount: 0, error: 'Firestore is not initialized' };
 
   let deletedCount = 0;
-  const collectionsToClean = [
-    'Hospitals',
-    'hospitals',
-    'Doctor',
-    'doctors',
-    'Patients',
-    'patients',
+  const primaryCollections = [
+    'users',
     'appointments',
     'emergency_alerts',
-    'emergencies',
     'prescriptions',
     'iot_readings',
     'driver_readings',
@@ -222,24 +217,33 @@ export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Pro
     'doctor_leaves',
     'patient_requests',
     'documents',
-    'users',
+  ];
+
+  const legacyMirrorCollections = [
+    'Hospitals',
+    'hospitals',
+    'Doctor',
+    'doctors',
+    'Patients',
+    'patients',
+    'emergencies',
     'Admin',
     'admins',
   ];
 
+  const isStrictAdminRecord = (data: any): boolean => {
+    const email = String(data?.email || '').trim().toLowerCase();
+    return email === 'aivirtualcare@gmail.com';
+  };
+
   try {
-    for (const colName of collectionsToClean) {
+    for (const colName of primaryCollections) {
       try {
         const colRef = collection(db, colName);
         const snap = await getDocs(colRef);
         for (const docItem of snap.docs) {
           const data = docItem.data();
-          const isMasterAdmin =
-            keepAdminOnly &&
-            (docItem.id === 'admin-hemanth' ||
-              docItem.id === 'user-admin' ||
-              (data && (data.role === 'admin' || (data.email && String(data.email).toLowerCase().includes('hemanth')))));
-          if (isMasterAdmin && (colName === 'Admin' || colName === 'admins' || colName === 'users')) {
+          if (keepAdminOnly && colName === 'users' && isStrictAdminRecord(data)) {
             continue;
           }
           await deleteDoc(doc(db, colName, docItem.id));
@@ -249,6 +253,29 @@ export async function clearFirestoreDatabase(keepAdminOnly: boolean = true): Pro
         reportFirestoreDiagnostic(colErr, OperationType.DELETE, colName);
       }
     }
+
+    // Best-effort cleanup of legacy mirror collections (ignore if restricted by rules)
+    for (const colName of legacyMirrorCollections) {
+      try {
+        const colRef = collection(db, colName);
+        const snap = await getDocs(colRef);
+        for (const docItem of snap.docs) {
+          const data = docItem.data();
+          if (
+            keepAdminOnly &&
+            (colName === 'Admin' || colName === 'admins') &&
+            isStrictAdminRecord(data)
+          ) {
+            continue;
+          }
+          await deleteDoc(doc(db, colName, docItem.id));
+          deletedCount++;
+        }
+      } catch {
+        // Legacy mirror collection not enabled in rules; safe to skip
+      }
+    }
+
     return { success: true, deletedCount };
   } catch (err: any) {
     return { success: false, deletedCount, error: err.message };

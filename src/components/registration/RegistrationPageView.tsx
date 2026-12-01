@@ -287,8 +287,19 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [resendingOtp, setResendingOtp] = useState(false);
+  const [otpResendCooldown, setOtpResendCooldown] = useState(0);
+  const [otpStatusMessage, setOtpStatusMessage] = useState<string | null>(null);
   const [regCaptchaVerified, setRegCaptchaVerified] = useState(false);
   const [regCaptchaErrorTriggered, setRegCaptchaErrorTriggered] = useState(false);
+
+  // 1-minute (60s) countdown timer for Resend OTP availability
+  useEffect(() => {
+    if (otpResendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setOtpResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [otpResendCooldown]);
 
   // Common User Credentials
   const [name, setName] = useState('');
@@ -950,12 +961,27 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
     const normalized = inputEmail.trim().toLowerCase();
     setSendingOtp(true);
     setError(null);
+    setOtpStatusMessage(null);
     try {
-      await api.sendOtp(normalized);
+      const res = await api.sendOtp(normalized, { isResend: false });
       setEmail(normalized);
+      setOtpInput('');
+      setOtpResendCooldown(res.cooldownSeconds || 60);
+      setOtpStatusMessage(
+        `A random 6-digit security verification code has been sent to ${normalized}. Please check your inbox.`
+      );
       setRegistrationStep('otp');
     } catch (err: any) {
-      setError(err.message || 'Failed to dispatch verification code');
+      if (typeof err?.retryAfterSeconds === 'number') {
+        setEmail(normalized);
+        setOtpResendCooldown(err.retryAfterSeconds);
+        setOtpStatusMessage(
+          `A verification code was recently sent to ${normalized}. Please enter it below or wait for the 1-minute timer to resend.`
+        );
+        setRegistrationStep('otp');
+      } else {
+        setError(err.message || 'Failed to dispatch verification code to your email.');
+      }
     } finally {
       setSendingOtp(false);
     }
@@ -964,8 +990,8 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   // User enters OTP dispatched from aivirtualcare@gmail.com
   const handleVerifyOtpCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otpInput || otpInput.trim().length < 4) {
-      setError('Please enter the 6-digit verification code.');
+    if (!otpInput || otpInput.trim().length !== 6) {
+      setError('Please enter the exact 6-digit verification code sent to your email.');
       return;
     }
     setVerifyingOtp(true);
@@ -985,6 +1011,8 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
       }
 
       // If new, neatly open the registration portal!
+      setOtpStatusMessage(null);
+      setOtpResendCooldown(0);
       setRegistrationStep('form');
     } catch (err: any) {
       setError(err.message || 'Invalid or expired verification code. Please check your email.');
@@ -1045,14 +1073,24 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
     });
   };
 
-  // Resend OTP code from aivirtualcare@gmail.com
+  // Resend OTP code exclusively to the user's email after the 1-minute timer expires
   const handleResendOtp = async () => {
+    if (resendingOtp || otpResendCooldown > 0 || !email) return;
     setResendingOtp(true);
     setError(null);
+    setOtpStatusMessage(null);
     try {
-      await api.sendOtp(email);
+      const res = await api.sendOtp(email, { isResend: true });
+      setOtpInput('');
+      setOtpResendCooldown(res.cooldownSeconds || 60);
+      setOtpStatusMessage(
+        `OTP resent successfully to ${email}. Please check your email inbox for the new 6-digit code.`
+      );
     } catch (err: any) {
-      setError(err.message || 'Failed to resend verification code');
+      if (typeof err?.retryAfterSeconds === 'number') {
+        setOtpResendCooldown(err.retryAfterSeconds);
+      }
+      setError(err.message || 'Failed to resend verification code. Please try again.');
     } finally {
       setResendingOtp(false);
     }
@@ -1136,12 +1174,25 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
 
     // Dispatch 6-digit security verification code to the chosen Google email and open Stage 2 clearly
     setSendingOtp(true);
+    setOtpStatusMessage(null);
     try {
-      await api.sendOtp(normalizedEmail);
+      const res = await api.sendOtp(normalizedEmail, { isResend: false });
       setOtpInput('');
+      setOtpResendCooldown(res.cooldownSeconds || 60);
+      setOtpStatusMessage(
+        `A random 6-digit security verification code has been sent to ${normalizedEmail}. Please check your inbox.`
+      );
       setRegistrationStep('otp');
     } catch (err: any) {
-      setError(err.message || 'Failed to send 6-digit security verification code to your Google email.');
+      if (typeof err?.retryAfterSeconds === 'number') {
+        setOtpResendCooldown(err.retryAfterSeconds);
+        setOtpStatusMessage(
+          `A verification code was recently sent to ${normalizedEmail}. Please enter it below or wait for the 1-minute timer to resend.`
+        );
+        setRegistrationStep('otp');
+      } else {
+        setError(err.message || 'Failed to send 6-digit security verification code to your Google email.');
+      }
     } finally {
       setSendingOtp(false);
     }
@@ -2163,7 +2214,11 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
           <div>
             <button
               type="button"
-              onClick={() => setRegistrationStep('auth')}
+              onClick={() => {
+                setRegistrationStep('auth');
+                setError(null);
+                setOtpStatusMessage(null);
+              }}
               className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 mb-2 cursor-pointer font-bold"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -2175,11 +2230,11 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
             <p className="text-xs text-slate-600 mt-1">
               {linkedGoogleAccount?.email ? (
                 <>
-                  Google account <span className="font-mono font-bold text-teal-900">{linkedGoogleAccount.email}</span> selected. Please enter the 6-digit security verification code sent to your inbox to complete verification.
+                  Google account <span className="font-mono font-bold text-teal-900">{linkedGoogleAccount.email}</span> selected. Please enter the random 6-digit security verification code sent exclusively to your inbox.
                 </>
               ) : (
                 <>
-                  A 6-digit security verification code was automatically sent to <span className="font-mono font-bold text-slate-800">{email}</span>.
+                  A random 6-digit security verification code was automatically sent exclusively to <span className="font-mono font-bold text-slate-800">{email}</span>.
                 </>
               )}
             </p>
@@ -2195,6 +2250,16 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
             </div>
           )}
 
+          {otpStatusMessage && (
+            <div
+              role="status"
+              className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-900 text-xs font-bold flex items-start gap-2 animate-in fade-in"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>{otpStatusMessage}</span>
+            </div>
+          )}
+
           {/* Real Email Check Notice */}
           <div className="p-4 bg-teal-50 border border-teal-200 rounded-2xl text-xs space-y-2 text-slate-700">
             <div className="flex items-center gap-2 text-teal-800 font-bold">
@@ -2202,10 +2267,10 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
               <span>6-Digit Security Verification Code Sent</span>
             </div>
             <p className="text-[12px] text-slate-700 leading-relaxed">
-              We have sent a 6-digit security verification code to <strong className="text-slate-900 font-mono">{email}</strong>.
+              We have sent a unique, random 6-digit security verification code to <strong className="text-slate-900 font-mono">{email}</strong>.
             </p>
             <p className="text-[11px] text-slate-600">
-              Please open your email inbox (and check Spam folder if needed) and enter the 6-digit security code clearly below to proceed.
+              Please open your email inbox (and check Spam/Promotions if needed) and enter the exact 6-digit code below.
             </p>
           </div>
 
@@ -2216,6 +2281,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 maxLength={6}
                 value={otpInput}
                 onChange={(e) => {
@@ -2227,24 +2293,37 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                 required
                 autoFocus
               />
-              <div className="flex items-center justify-between mt-2 text-[11px] text-slate-500">
-                <span>Expires in 10 minutes</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Expires in 10 minutes</span>
+                </span>
                 <button
                   type="button"
-                  disabled={resendingOtp}
+                  disabled={resendingOtp || otpResendCooldown > 0}
                   onClick={handleResendOtp}
-                  className="font-bold text-teal-700 hover:text-teal-900 flex items-center gap-1 cursor-pointer"
+                  className={`font-bold flex items-center gap-1.5 transition-colors ${
+                    resendingOtp || otpResendCooldown > 0
+                      ? 'text-slate-400 cursor-not-allowed'
+                      : 'text-teal-700 hover:text-teal-900 cursor-pointer'
+                  }`}
                 >
-                  <RefreshCw className={`w-3 h-3 ${resendingOtp ? 'animate-spin' : ''}`} />
-                  <span>Resend code</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${resendingOtp ? 'animate-spin' : ''}`} />
+                  <span>
+                    {resendingOtp
+                      ? 'Resending OTP...'
+                      : otpResendCooldown > 0
+                      ? `Resend OTP in ${Math.floor(otpResendCooldown / 60)}:${String(otpResendCooldown % 60).padStart(2, '0')}`
+                      : 'Resend OTP'}
+                  </span>
                 </button>
               </div>
             </div>
 
             <button
               type="submit"
-              disabled={verifyingOtp || otpInput.length < 4}
-              className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              disabled={verifyingOtp || otpInput.trim().length !== 6}
+              className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
             >
               <Key className="w-4 h-4" />
               <span>{verifyingOtp ? 'Verifying Code...' : 'Verify Code & Open Registration Portal'}</span>

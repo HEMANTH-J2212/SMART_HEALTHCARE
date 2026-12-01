@@ -371,13 +371,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
     setLoading(true);
     try {
       const res = await api.resetDatabase();
-      // User Requirement: Clean reset database must delete live Firestore records as well
+      // Clean reset database must delete live Firestore records as well (strictly preserving only aivirtualcare@gmail.com)
       try {
         await clearFirestoreDatabase(true);
       } catch (fsErr) {
         console.warn('[AdminDashboard] Firestore reset note:', fsErr);
       }
-      setActionFeedback(res.message || 'Database cleaned successfully! Live Firestore collections and portal records are zero. Only Master Admin HEMANTH remains.');
+      // Immediately clear local React state so no stale records linger
+      setHospitals([]);
+      setUsersList([]);
+      setItems([]);
+      setEmergencies([]);
+      setKitPayments([]);
+      setDatabaseSnapshot(null);
+      setActionFeedback(
+        res.message ||
+          'Database cleared! Only admin (aivirtualcare@gmail.com) remains; all other emails have been removed and can register again.'
+      );
       setTimeout(() => setActionFeedback(null), 5000);
       await loadData();
     } catch (err: any) {

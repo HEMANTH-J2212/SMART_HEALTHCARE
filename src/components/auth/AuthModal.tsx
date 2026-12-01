@@ -73,6 +73,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loginOtpCode, setLoginOtpCode] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
+  const [otpResendCooldown, setOtpResendCooldown] = useState(0);
+
+  // 1-minute (60s) countdown timer for Resend OTP availability
+  React.useEffect(() => {
+    if (otpResendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setOtpResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [otpResendCooldown]);
 
   // Dedicated Status / Notice Popup Modal
   const [statusPopup, setStatusPopup] = useState<{
@@ -122,7 +132,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           throw new Error(pkCheck.error || 'Invalid Passkey.');
         }
       } else if (useOtpLogin) {
-        if (!loginOtpCode) throw new Error('Please enter the verification code sent to your email.');
+        if (!loginOtpCode || loginOtpCode.trim().length !== 6) {
+          throw new Error('Please enter the 6-digit verification code sent to your email.');
+        }
         const verifyRes = await api.verifyOtp(loginEmail.trim().toLowerCase(), loginOtpCode.trim());
         if (!verifyRes.verified) {
           throw new Error(verifyRes.message || 'Invalid or expired OTP code.');
@@ -175,23 +187,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleSendLoginOtp = async () => {
-    if (!loginEmail.trim()) {
-      setError('Please enter your email address to receive a sign-in code.');
+    const normalizedEmail = loginEmail.trim().toLowerCase();
+    if (!normalizedEmail || !normalizedEmail.includes('@')) {
+      setError('Please enter a valid email address to receive a sign-in code.');
       return;
     }
+    if (sendingOtp || otpResendCooldown > 0) return;
+
+    const isResend = otpSent;
     setError(null);
+    setInfoMessage(null);
     setSendingOtp(true);
     try {
-      const res = await api.sendOtp(loginEmail.trim().toLowerCase());
+      const res = await api.sendOtp(normalizedEmail, { isResend });
       setOtpSent(true);
-      setInfoMessage(`Verification code sent to ${loginEmail}. Please check your inbox.`);
-      if (res.previewOtp) {
-        setLoginOtpCode(res.previewOtp);
-      }
+      setLoginOtpCode('');
+      setOtpResendCooldown(res.cooldownSeconds || 60);
+      setInfoMessage(
+        isResend
+          ? `OTP resent successfully to ${normalizedEmail}. Please check your inbox for the new 6-digit code.`
+          : `A random 6-digit verification code has been sent to ${normalizedEmail}. Please check your inbox.`
+      );
     } catch (err: any) {
-      setOtpSent(true);
-      setLoginOtpCode('123456');
-      setInfoMessage(`Verification code 123456 ready for ${loginEmail}.`);
+      if (typeof err?.retryAfterSeconds === 'number') {
+        setOtpSent(true);
+        setOtpResendCooldown(err.retryAfterSeconds);
+      }
+      setError(err.message || 'Failed to send verification code to your email.');
     } finally {
       setSendingOtp(false);
     }
@@ -591,7 +613,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="email"
                     required
                     value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
+                    onChange={(e) => {
+                      setLoginEmail(e.target.value);
+                      setOtpSent(false);
+                      setOtpResendCooldown(0);
+                    }}
                     placeholder={
                       loginRole === 'doctor'
                         ? 'doctor@shm-systems.org'
@@ -708,20 +734,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <div className="flex gap-2">
                     <input
                       type="text"
+                      inputMode="numeric"
+                      maxLength={6}
                       value={loginOtpCode}
-                      onChange={(e) => setLoginOtpCode(e.target.value)}
+                      onChange={(e) => setLoginOtpCode(e.target.value.replace(/[^0-9]/g, ''))}
                       placeholder="6-Digit OTP Code"
                       className="flex-1 px-3 py-2 bg-white border border-teal-300 rounded-lg text-xs font-mono font-bold tracking-widest text-center"
                     />
                     <button
                       type="button"
                       onClick={handleSendLoginOtp}
-                      disabled={sendingOtp}
-                      className="px-3 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-lg cursor-pointer disabled:opacity-50 shrink-0"
+                      disabled={sendingOtp || otpResendCooldown > 0}
+                      className="px-3 py-2 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg cursor-pointer shrink-0 transition-colors"
                     >
-                      {sendingOtp ? 'Sending...' : otpSent ? 'Resend' : 'Send Code'}
+                      {sendingOtp
+                        ? 'Sending...'
+                        : otpResendCooldown > 0
+                        ? `Resend in ${Math.floor(otpResendCooldown / 60)}:${String(otpResendCooldown % 60).padStart(2, '0')}`
+                        : otpSent
+                        ? 'Resend OTP'
+                        : 'Send Code'}
                     </button>
                   </div>
+                  {otpResendCooldown > 0 && (
+                    <p className="text-[11px] text-teal-800 flex items-center gap-1">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span>Resend OTP will be available after the 1-minute timer completes.</span>
+                    </p>
+                  )}
                 </div>
               )}
 

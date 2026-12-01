@@ -169,10 +169,19 @@ export const HospitalDashboard: React.FC = () => {
   const [pwdOtp, setPwdOtp] = useState('');
   const [pwdSendingOtp, setPwdSendingOtp] = useState(false);
   const [pwdOtpSent, setPwdOtpSent] = useState(false);
+  const [pwdOtpCooldown, setPwdOtpCooldown] = useState(0);
   const [pwdOtpNotice, setPwdOtpNotice] = useState<string | null>(null);
   const [pwdSaving, setPwdSaving] = useState(false);
   const [showPwdOld, setShowPwdOld] = useState(false);
   const [showPwdNew, setShowPwdNew] = useState(false);
+
+  useEffect(() => {
+    if (pwdOtpCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setPwdOtpCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [pwdOtpCooldown]);
 
   useEffect(() => {
     if (hospitalProfile) {
@@ -634,15 +643,26 @@ export const HospitalDashboard: React.FC = () => {
   };
 
   const handleSendPwdOtp = async () => {
-    const targetEmail = settEmail || user?.email;
-    if (!targetEmail) return;
+    const targetEmail = (settEmail || user?.email || '').trim().toLowerCase();
+    if (!targetEmail || pwdSendingOtp || pwdOtpCooldown > 0) return;
+    const isResend = pwdOtpSent;
     setPwdSendingOtp(true);
     try {
-      const res = await api.sendOtp(targetEmail.toLowerCase());
+      const res = await api.sendOtp(targetEmail, { isResend });
       setPwdOtpSent(true);
-      setPwdOtpNotice(`Verification OTP sent to ${targetEmail}. (Preview: ${res.previewOtp || 'Sent'})`);
+      setPwdOtp('');
+      setPwdOtpCooldown(res.cooldownSeconds || 60);
+      setPwdOtpNotice(
+        isResend
+          ? `✅ OTP resent successfully to ${targetEmail}. Please check your inbox.`
+          : `✅ A random 6-digit verification OTP has been sent to ${targetEmail}. Please check your inbox.`
+      );
       setTimeout(() => setPwdOtpNotice(null), 8000);
     } catch (err: any) {
+      if (typeof err?.retryAfterSeconds === 'number') {
+        setPwdOtpSent(true);
+        setPwdOtpCooldown(err.retryAfterSeconds);
+      }
       setPwdOtpNotice('❌ ' + (err.message || 'Failed to send OTP'));
       setTimeout(() => setPwdOtpNotice(null), 5000);
     } finally {
@@ -2494,10 +2514,16 @@ export const HospitalDashboard: React.FC = () => {
                         <button
                           type="button"
                           onClick={handleSendPwdOtp}
-                          disabled={pwdSendingOtp}
-                          className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                          disabled={pwdSendingOtp || pwdOtpCooldown > 0}
+                          className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-lg text-[10px] font-bold cursor-pointer"
                         >
-                          {pwdSendingOtp ? 'Sending...' : pwdOtpSent ? 'Resend Code' : 'Send Code'}
+                          {pwdSendingOtp
+                            ? 'Sending...'
+                            : pwdOtpCooldown > 0
+                            ? `Resend in ${Math.floor(pwdOtpCooldown / 60)}:${String(pwdOtpCooldown % 60).padStart(2, '0')}`
+                            : pwdOtpSent
+                            ? 'Resend OTP'
+                            : 'Send Code'}
                         </button>
                       </div>
                       <p className="text-[10px] text-slate-600">
