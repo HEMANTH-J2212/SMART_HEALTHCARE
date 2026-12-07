@@ -165,6 +165,18 @@
         "status": { "type": "string", "enum": ["available", "low_stock", "discontinued"] }
       },
       "required": ["id", "name", "modelNumber", "price", "stock"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Public website configuration storing editable policies, social channels, contact details, office address, and healthcare services managed by Master Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "configJson": { "type": "string", "maxLength": 400000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 254 }
+      },
+      "required": ["id", "configJson", "updatedAt"]
     }
   },
   "firestore": {
@@ -203,6 +215,10 @@
     "/healthcare_items/{itemId}": {
       "schema": { "$ref": "#/entities/HealthcareItem" },
       "description": "Healthcare IoT kits catalog and inventory."
+    },
+    "/site_config/{configId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Public website policies, social channels, care desk contact, office address, and services configuration editable exclusively by Master Admin."
     }
   }
 }

@@ -20,6 +20,7 @@ import {
   CaptchaChallenge,
   generateCaptchaChallenge,
 } from '../../utils/security';
+import { useSiteConfig } from '../../services/siteConfigStore';
 
 /* ============================================================================
    1. REAL VISUAL LETTERS-ONLY CAPTCHA WIDGET FOR PUBLIC FORMS
@@ -291,9 +292,12 @@ export const AboutOrganizationPage: React.FC<{ onBack: () => void }> = ({ onBack
 };
 
 /* ============================================================================
-   3. DEDICATED PRIVACY POLICY PAGE
+   3. DEDICATED PRIVACY POLICY PAGE (LIVE CMS-DRIVEN)
    ============================================================================ */
 export const PrivacyPolicyPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const siteConfig = useSiteConfig();
+  const policy = siteConfig.policies.privacy;
+
   return (
     <div className="max-w-5xl mx-auto space-y-6 py-4">
       <div className="glass-card rounded-xl p-6 sm:p-8 border border-slate-300 space-y-6">
@@ -301,13 +305,13 @@ export const PrivacyPolicyPage: React.FC<{ onBack: () => void }> = ({ onBack }) 
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
               <Lock className="w-4 h-4 text-teal-700" />
-              <span>Statutory Clinical Data Protection</span>
+              <span>{policy.sectionLabel}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              Patient & Provider Privacy Notice
+              {policy.title}
             </h1>
             <p className="text-xs text-slate-600">
-              Effective Date: November 8, 2026 | Regulatory Compliance: DISHA, ABDM & ISO/IEC 27001
+              Effective Date: {policy.effectiveDate} | {policy.subtitle}
             </p>
           </div>
 
@@ -322,59 +326,26 @@ export const PrivacyPolicyPage: React.FC<{ onBack: () => void }> = ({ onBack }) 
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-700">
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              1. Protected Health Information (PHI) Collection
-            </h2>
-            <p>
-              Smart Health Management & Accident Prevention System collects only the clinical, identity, and biometric telemetry information necessary to provide medical consultations, continuous vital sign monitoring, and emergency trauma response. This includes verified name, contact details, government identity reference, physician NMC registration credentials, hospital establishment licenses, and real-time vital readings (SpO2, heart rate, blood pressure, ECG, and driver alertness data).
-            </p>
-          </div>
+          {policy.sections.map((section, idx) => (
+            <div
+              key={`${section.heading}-${idx}`}
+              className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200"
+            >
+              <h2 className="text-sm font-extrabold text-slate-900">
+                {section.heading}
+              </h2>
+              <p className="whitespace-pre-line">{section.body}</p>
+            </div>
+          ))}
+        </div>
 
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              2. Strict Access Control & Confidentiality
-            </h2>
-            <p>
-              Your health records are accessible strictly to you and the licensed physicians or emergency medical facilities directly involved in your care. Administrative directory oversight is restricted exclusively to authorized organizational compliance officers.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              3. Document Security & Private Storage
-            </h2>
-            <p>
-              Uploaded identity cards, diagnostic reports, and medical licenses are verified for safe file formats (PDF, JPG, PNG, WEBP up to 5 MB) and stored in private, access-controlled storage buckets with public listing disabled.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              4. Zero Commercial Sale of Health Data
-            </h2>
-            <p>
-              Our organization strictly never sells, leases, or shares patient medical records, prescriptions, or biometric telemetry with third-party advertisers, marketing agencies, or data brokers.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              5. Session Cookies & Preferences
-            </h2>
-            <p>
-              We use essential session cookies to keep your clinical workspace signed in and remember your accessibility preferences (such as Light or Dark display mode). You can manage your cookie preferences at any time from the footer.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              6. Patient Rights to Inspect, Export & Delete
-            </h2>
-            <p>
-              Patients hold the unconditional right to inspect their longitudinal health record, print clinical summaries and prescriptions, revoke provider consent, or request permanent account deletion through our Clinical Privacy Desk (aivirtualcare@gmail.com).
-            </p>
-          </div>
+        <div className="pt-2 text-xs text-slate-600 border-t border-slate-200">
+          Clinical Privacy Desk:{' '}
+          <span className="font-mono font-semibold text-slate-800">
+            {siteConfig.contact.careDeskEmail}
+          </span>
+          {' · '}
+          {siteConfig.contact.officeAddress}
         </div>
       </div>
     </div>
@@ -382,9 +353,12 @@ export const PrivacyPolicyPage: React.FC<{ onBack: () => void }> = ({ onBack }) 
 };
 
 /* ============================================================================
-   4. DEDICATED TERMS AND CONDITIONS / CUSTOMER AGREEMENT PAGE
+   4. DEDICATED TERMS AND CONDITIONS / CUSTOMER AGREEMENT PAGE (LIVE CMS-DRIVEN)
    ============================================================================ */
 export const TermsAndConditionsPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const siteConfig = useSiteConfig();
+  const policy = siteConfig.policies.terms;
+
   return (
     <div className="max-w-5xl mx-auto space-y-6 py-4">
       <div className="glass-card rounded-xl p-6 sm:p-8 border border-slate-300 space-y-6">
@@ -392,13 +366,13 @@ export const TermsAndConditionsPage: React.FC<{ onBack: () => void }> = ({ onBac
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-800">
               <Scale className="w-4 h-4 text-teal-700" />
-              <span>Healthcare Customer Agreement & Terms of Service</span>
+              <span>{policy.sectionLabel}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              Healthcare Customer Agreement & Terms of Use
+              {policy.title}
             </h1>
             <p className="text-xs text-slate-600">
-              Last Revised: November 8, 2026 | Governed under NMC Telemedicine Practice Guidelines & Clinical Establishments Act
+              Last Revised: {policy.effectiveDate} | {policy.subtitle}
             </p>
           </div>
 
@@ -413,59 +387,29 @@ export const TermsAndConditionsPage: React.FC<{ onBack: () => void }> = ({ onBac
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed text-slate-700">
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              1. Patient, Physician & Hospital Eligibility
-            </h2>
-            <p>
-              By creating an account, Patients confirm that their identity and emergency contact information are accurate. Physicians warrant active registration with the National Medical Commission (NMC) or respective State Medical Council. Hospitals warrant valid registration under the Clinical Establishments Act and agree to institutional credential verification prior to activation.
-            </p>
-          </div>
+          {policy.sections.map((section, idx) => (
+            <div
+              key={`${section.heading}-${idx}`}
+              className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200"
+            >
+              <h2 className="text-sm font-extrabold text-slate-900">
+                {section.heading}
+              </h2>
+              <p className="whitespace-pre-line">{section.body}</p>
+            </div>
+          ))}
+        </div>
 
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              2. Emergency SOS & Ambulance Dispatch Protocol
-            </h2>
-            <p>
-              The Emergency Voice Trigger and automated IoT vital anomaly alerts transmit live GPS coordinates and recent biometric readings to your designated hospital emergency room and next-of-kin contacts. Users agree not to initiate false emergency dispatches. In acute life-threatening situations, users should also contact national emergency response services (108 / 112 / 911).
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              3. Telemedicine Consultations & Digital Prescriptions
-            </h2>
-            <p>
-              Outpatient (OPD) video and in-clinic consultations scheduled through the platform follow the NMC Telemedicine Practice Guidelines. Treating physicians retain full clinical responsibility for diagnosis, examination, and electronic prescription issuance.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              4. Transparent Consultation & Diagnostic Economics
-            </h2>
-            <p>
-              All outpatient consultation fees, follow-up rates, and hospital diagnostic charges are published transparently prior to booking. Primary care triage is prioritized for common symptoms to ensure accessible, cost-effective patient care.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              5. Wearable IoT & Driver Safety Sensor Usage
-            </h2>
-            <p>
-              Connected pulse oximeters, ECG patches, blood pressure monitors, and vehicle drowsiness sensors provide continuous supportive telemetry. Hardware kits must be used in accordance with clinical operating instructions and do not replace physical examination by a physician.
-            </p>
-          </div>
-
-          <div className="glass-text-container rounded-lg p-5 space-y-2 border border-slate-200">
-            <h2 className="text-sm font-extrabold text-slate-900">
-              6. Account Security & Acceptable Use
-            </h2>
-            <p>
-              Users are responsible for safeguarding their account password, OTP codes, and personal Passkeys. Unauthorized access attempts, automated scraping, or submission of falsified medical credentials will result in immediate account suspension.
-            </p>
-          </div>
+        <div className="pt-2 text-xs text-slate-600 border-t border-slate-200">
+          Compliance &amp; Care Support:{' '}
+          <span className="font-mono font-semibold text-slate-800">
+            {siteConfig.contact.careDeskEmail}
+          </span>
+          {' · '}
+          Emergency Hotline:{' '}
+          <span className="font-mono font-semibold text-rose-700">
+            {siteConfig.contact.emergencyHotline}
+          </span>
         </div>
       </div>
     </div>

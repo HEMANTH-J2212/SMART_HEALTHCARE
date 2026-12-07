@@ -106,6 +106,206 @@ export const ROUTE_SEO_MAP: Record<string, RouteSeoMetadata> = {
     parentView: 'dashboard',
     parentLabel: 'Admin Control Center',
   },
+  careers: {
+    view: 'careers',
+    slug: '/careers',
+    title: 'Careers at Smart Health | Clinical & Engineering Roles',
+    description:
+      'Explore open careers in telemedicine, clinical pharmacy, embedded IoT vital telemetry engineering, diagnostics, and 24x7 emergency trauma dispatch.',
+    breadcrumbLabel: 'Careers',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  blog: {
+    view: 'blog',
+    slug: '/blog',
+    title: 'Clinical Health Blog & Preventive Care Guides | Smart Health',
+    description:
+      'Read physician-reviewed articles on hypertension monitoring, medication salt safety, preventive lab markers, and highway fatigue prevention.',
+    breadcrumbLabel: 'Health Blog',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'partner-with-us': {
+    view: 'partner-with-us',
+    slug: '/partner-with-us',
+    title: 'Partner with Smart Health | Hospitals, Labs & Doctors',
+    description:
+      'Onboard your accredited hospital, NABL diagnostic lab, or NMC medical practice onto the Smart Health clinical network.',
+    breadcrumbLabel: 'Partner with Smart Health',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'sell-with-us': {
+    view: 'sell-with-us',
+    slug: '/sell-with-us',
+    title: 'Sell at Smart Health | Licensed Pharmacies & Device Vendors',
+    description:
+      'Partner as a licensed pharmacy store or CDSCO-compliant medical device vendor to fulfill verified patient orders nationwide.',
+    breadcrumbLabel: 'Sell at Smart Health',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'order-medicine': {
+    view: 'order-medicine',
+    slug: '/order-medicine',
+    title: 'Order Verified Medicines Online | Smart Health Pharmacy',
+    description:
+      'Order prescription and OTC medicines with registered pharmacist screening, batch traceability, and doorstep delivery.',
+    breadcrumbLabel: 'Order Medicine',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'healthcare-products': {
+    view: 'healthcare-products',
+    slug: '/healthcare-products',
+    title: 'Healthcare Products & IoT Telemetry Kits | Smart Health',
+    description:
+      'Browse wearable vital sign monitors, Driver VitalGuard safety pods, digital BP monitors, pulse oximeters, and home medical equipment.',
+    breadcrumbLabel: 'Healthcare Products',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'lab-tests': {
+    view: 'lab-tests',
+    slug: '/lab-tests',
+    title: 'NABL Lab Tests & Home Sample Collection | Smart Health',
+    description:
+      'Book full-body preventive checkups, HbA1c, lipid profiles, thyroid tests, and vitamin panels with certified doorstep sample collection.',
+    breadcrumbLabel: 'Lab Tests',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'collection-centres': {
+    view: 'collection-centres',
+    slug: '/collection-centres',
+    title: 'Find Nearest Diagnostic Collection Centre | Smart Health',
+    description:
+      'Locate NABL-accredited sample collection hubs by city or PIN code and view opening hours and home pickup availability.',
+    breadcrumbLabel: 'Collection Centres',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'browse-medicines': {
+    view: 'browse-medicines',
+    slug: '/medicines',
+    title: 'Browse All Medicines (A–Z Directory) | Smart Health',
+    description:
+      'Explore our alphabetical directory of verified medicines, active salt compositions, pack sizes, and prescription classifications.',
+    breadcrumbLabel: 'Browse All Medicines',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'browse-molecules': {
+    view: 'browse-molecules',
+    slug: '/molecules',
+    title: 'Browse All Molecules & Active Salts | Smart Health',
+    description:
+      'Physician-reviewed index of common pharmacological molecules, therapeutic classes, primary indications, and safety cautions.',
+    breadcrumbLabel: 'Browse All Molecules',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'browse-cities': {
+    view: 'browse-cities',
+    slug: '/cities',
+    title: 'Cities Served by Smart Health Network | Nationwide Coverage',
+    description:
+      'Check participating partner hospitals, NABL diagnostic labs, same-day medicine delivery, and 24x7 trauma coverage across Indian cities.',
+    breadcrumbLabel: 'Browse All Cities',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'browse-stores': {
+    view: 'browse-stores',
+    slug: '/stores',
+    title: 'Browse Verified Pharmacy Stores & Partner Hospitals | Smart Health',
+    description:
+      'Search our directory of State Drug Control licensed pharmacies and NABH-accredited partner hospitals.',
+    breadcrumbLabel: 'Stores & Hospitals',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  faqs: {
+    view: 'faqs',
+    slug: '/faqs',
+    title: 'Frequently Asked Questions (FAQs) | Smart Health',
+    description:
+      'Get answers on OPD consultations, 24x7 Emergency SOS dispatch, wearable IoT telemetry kits, and clinical registration.',
+    breadcrumbLabel: 'FAQs',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'editorial-policy': {
+    view: 'editorial-policy',
+    slug: '/editorial-policy',
+    title: 'Editorial & Medical Review Policy | Smart Health',
+    description:
+      'Learn how NMC-registered doctors and clinical pharmacists research, peer-review, and update health content on Smart Health.',
+    breadcrumbLabel: 'Editorial Policy',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'vulnerability-disclosure': {
+    view: 'vulnerability-disclosure',
+    slug: '/vulnerability-disclosure',
+    title: 'Vulnerability Disclosure Policy | Smart Health Security',
+    description:
+      'Responsible security disclosure guidelines, safe harbor scope, response timelines, and confidential report submission.',
+    breadcrumbLabel: 'Vulnerability Disclosure Policy',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'dark-pattern-declaration': {
+    view: 'dark-pattern-declaration',
+    slug: '/dark-pattern-declaration',
+    title: 'Declaration on Prevention of Dark Patterns | Smart Health',
+    description:
+      'Our formal compliance declaration ensuring transparent pricing, explicit consent, and zero deceptive UI practices.',
+    breadcrumbLabel: 'Declaration on Dark Pattern',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'customer-support-policy': {
+    view: 'customer-support-policy',
+    slug: '/customer-support-policy',
+    title: 'Customer Support & Grievance Policy | Smart Health',
+    description:
+      '24x7 emergency hotline, care support response SLAs, and statutory grievance redressal officer details.',
+    breadcrumbLabel: 'Customer Support Policy',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'return-policy': {
+    view: 'return-policy',
+    slug: '/return-policy',
+    title: 'Return, Replacement & Refund Policy | Smart Health',
+    description:
+      'Review return eligibility windows for medicines, cold-chain exclusions, IoT health kit replacements, and refund timelines.',
+    breadcrumbLabel: 'Return Policy',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'smart-care-policy': {
+    view: 'smart-care-policy',
+    slug: '/smart-care-policy',
+    title: 'Smart Health Care Plus & Pricing Policy | Smart Health',
+    description:
+      'Terms governing Smart Health Care Plus benefits, statutory MRP pricing compliance, and consent-based renewals.',
+    breadcrumbLabel: 'Smart Health Care Policy',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
+  'community-channels': {
+    view: 'community-channels',
+    slug: '/community-channels',
+    title: 'Follow Smart Health | Official Social & Awareness Channels',
+    description:
+      'Connect with Smart Health on Instagram, Facebook, YouTube, and Twitter for physician Q&A and preventive health campaigns.',
+    breadcrumbLabel: 'Follow Us & Community',
+    parentView: 'landing',
+    parentLabel: 'Home',
+  },
   'not-found': {
     view: 'not-found',
     slug: '/404',
@@ -152,6 +352,46 @@ export function slugToView(pathname: string): string {
     case '/database-directory':
     case '/database':
       return 'database';
+    case '/careers':
+      return 'careers';
+    case '/blog':
+      return 'blog';
+    case '/partner-with-us':
+      return 'partner-with-us';
+    case '/sell-with-us':
+      return 'sell-with-us';
+    case '/order-medicine':
+      return 'order-medicine';
+    case '/healthcare-products':
+      return 'healthcare-products';
+    case '/lab-tests':
+      return 'lab-tests';
+    case '/collection-centres':
+      return 'collection-centres';
+    case '/medicines':
+      return 'browse-medicines';
+    case '/molecules':
+      return 'browse-molecules';
+    case '/cities':
+      return 'browse-cities';
+    case '/stores':
+      return 'browse-stores';
+    case '/faqs':
+      return 'faqs';
+    case '/editorial-policy':
+      return 'editorial-policy';
+    case '/vulnerability-disclosure':
+      return 'vulnerability-disclosure';
+    case '/dark-pattern-declaration':
+      return 'dark-pattern-declaration';
+    case '/customer-support-policy':
+      return 'customer-support-policy';
+    case '/return-policy':
+      return 'return-policy';
+    case '/smart-care-policy':
+      return 'smart-care-policy';
+    case '/community-channels':
+      return 'community-channels';
     case '/404':
     case '/not-found':
       return 'not-found';

@@ -34,6 +34,10 @@
   border-radius: 0.5rem !important;
 }
 
+.glass-universe a.footer-social-circle {
+  border-radius: 9999px !important;
+}
+
 /* ============================================================================
    HIGH-CONTRAST CLINICAL GLASS UI SYSTEM (CRYSTAL-CLEAR TEXT & ZERO BLEED)
    ============================================================================ */

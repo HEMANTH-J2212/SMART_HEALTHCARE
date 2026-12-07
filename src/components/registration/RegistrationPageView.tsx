@@ -41,7 +41,8 @@ import {
   Copy,
   ExternalLink,
   Pill,
-  Upload
+  Upload,
+  X
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
@@ -289,6 +290,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
   const [resendingOtp, setResendingOtp] = useState(false);
   const [otpResendCooldown, setOtpResendCooldown] = useState(0);
   const [otpStatusMessage, setOtpStatusMessage] = useState<string | null>(null);
+  const [otpToast, setOtpToast] = useState<{ id: number; title: string; subtitle: string } | null>(null);
   const [regCaptchaVerified, setRegCaptchaVerified] = useState(false);
   const [regCaptchaErrorTriggered, setRegCaptchaErrorTriggered] = useState(false);
 
@@ -300,6 +302,15 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [otpResendCooldown]);
+
+  // Auto-dismiss OTP resend confirmation toast after 5 seconds
+  useEffect(() => {
+    if (!otpToast) return;
+    const timer = window.setTimeout(() => {
+      setOtpToast((current) => (current?.id === otpToast.id ? null : current));
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [otpToast]);
 
   // Common User Credentials
   const [name, setName] = useState('');
@@ -1086,6 +1097,11 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
       setOtpStatusMessage(
         `OTP resent successfully to ${email}. Please check your email inbox for the new 6-digit code.`
       );
+      setOtpToast({
+        id: Date.now(),
+        title: 'OTP resent successfully',
+        subtitle: `A new 6-digit verification code has been dispatched to ${email}.`,
+      });
     } catch (err: any) {
       if (typeof err?.retryAfterSeconds === 'number') {
         setOtpResendCooldown(err.retryAfterSeconds);
@@ -2293,7 +2309,7 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                 required
                 autoFocus
               />
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-3 text-[11px] text-slate-500">
                 <span className="inline-flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-slate-400" />
                   <span>Expires in 10 minutes</span>
@@ -2301,23 +2317,29 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
                 <button
                   type="button"
                   disabled={resendingOtp || otpResendCooldown > 0}
+                  aria-disabled={resendingOtp || otpResendCooldown > 0}
                   onClick={handleResendOtp}
-                  className={`font-bold flex items-center gap-1.5 transition-colors ${
+                  className={`px-3 py-1.5 rounded-lg border font-bold inline-flex items-center gap-1.5 transition-all ${
                     resendingOtp || otpResendCooldown > 0
-                      ? 'text-slate-400 cursor-not-allowed'
-                      : 'text-teal-700 hover:text-teal-900 cursor-pointer'
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'bg-teal-50 border-teal-300 text-teal-800 hover:bg-teal-100 hover:border-teal-400 cursor-pointer'
                   }`}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${resendingOtp ? 'animate-spin' : ''}`} />
-                  <span>
+                  <span className="font-mono">
                     {resendingOtp
                       ? 'Resending OTP...'
                       : otpResendCooldown > 0
-                      ? `Resend OTP in ${Math.floor(otpResendCooldown / 60)}:${String(otpResendCooldown % 60).padStart(2, '0')}`
+                      ? `Resend OTP in ${String(Math.floor(otpResendCooldown / 60)).padStart(2, '0')}:${String(otpResendCooldown % 60).padStart(2, '0')}`
                       : 'Resend OTP'}
                   </span>
                 </button>
               </div>
+              {otpResendCooldown > 0 && (
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  You can request a fresh OTP once the 1-minute cooldown timer finishes.
+                </p>
+              )}
             </div>
 
             <button
@@ -5505,6 +5527,35 @@ export const RegistrationPageView: React.FC<RegistrationPageViewProps> = ({
           setError(null);
         }}
       />
+
+      {/* Floating Toast Notification for OTP Resend Confirmation */}
+      {otpToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-5 right-5 z-[100] max-w-sm w-[calc(100vw-2.5rem)] bg-emerald-950 text-white border border-emerald-500/40 rounded-2xl shadow-2xl p-4 flex items-start gap-3 animate-in fade-in slide-in-from-top-3 duration-200"
+        >
+          <div className="p-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 shrink-0 mt-0.5">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-extrabold tracking-tight text-white">
+              {otpToast.title}
+            </p>
+            <p className="text-[11px] text-emerald-100/90 mt-0.5 leading-relaxed break-words">
+              {otpToast.subtitle}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOtpToast(null)}
+            aria-label="Dismiss notification"
+            className="p-1 rounded-lg text-emerald-200/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

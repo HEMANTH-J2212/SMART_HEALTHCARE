@@ -566,6 +566,78 @@ app.post('/api/faqs', (req, res) => {
   return res.status(400).json({ error: 'Invalid FAQs payload.' });
 });
 
+// Persisted website configuration (policies, social accounts, care desk email, office address, and services)
+let customSiteConfig: any | null = null;
+
+function sanitizeServerExternalUrl(raw: unknown): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^(javascript|data|vbscript|file|blob):/i.test(trimmed)) return '';
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+app.get('/api/site-config', (_req, res) => {
+  res.json({ config: customSiteConfig });
+});
+
+app.post('/api/site-config', (req, res) => {
+  const callerEmail = String(req.headers['x-user-email'] || req.body?.adminEmail || '')
+    .trim()
+    .toLowerCase();
+  if (callerEmail !== 'aivirtualcare@gmail.com' && callerEmail !== 'hemanthreddychilla220507@gmail.com') {
+    return res.status(403).json({
+      error: 'Only Master Admin (aivirtualcare@gmail.com) is authorized to update website policies, social accounts, contact details, and services.',
+    });
+  }
+
+  const incomingConfig = req.body?.config;
+  if (!incomingConfig || typeof incomingConfig !== 'object' || Array.isArray(incomingConfig)) {
+    return res.status(400).json({ error: 'Invalid site configuration payload.' });
+  }
+
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(incomingConfig);
+  } catch {
+    return res.status(400).json({ error: 'Site configuration could not be serialized.' });
+  }
+  if (serialized.length > 350000) {
+    return res.status(413).json({ error: 'Site configuration payload exceeds maximum allowed size.' });
+  }
+
+  const sanitized = JSON.parse(serialized);
+  if (sanitized.socials && typeof sanitized.socials === 'object') {
+    for (const key of ['instagram', 'facebook', 'youtube', 'twitter']) {
+      if (sanitized.socials[key] && typeof sanitized.socials[key] === 'object') {
+        sanitized.socials[key].url = sanitizeServerExternalUrl(sanitized.socials[key].url);
+      }
+    }
+  }
+  if (Array.isArray(sanitized.customSocials)) {
+    sanitized.customSocials = sanitized.customSocials
+      .filter((item: any) => item && typeof item === 'object')
+      .slice(0, 12)
+      .map((item: any) => ({
+        ...item,
+        url: sanitizeServerExternalUrl(item.url),
+      }));
+  }
+  sanitized.updatedAt = new Date().toISOString();
+  sanitized.updatedBy = callerEmail;
+
+  customSiteConfig = sanitized;
+  saveStorageToDisk();
+  recordSecurityAuditLog(req, `ADMIN_SITE_CONFIG_UPDATED:${callerEmail}`);
+  return res.json({ status: 'ok', config: customSiteConfig });
+});
+
 // Static directory for uploaded files, certificates, and logos (zero-bloat static serving)
 const uploadsDir = path.resolve(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
@@ -1023,6 +1095,9 @@ function loadStorageFromDisk() {
       if (Array.isArray(data.labTestOrders)) labTestOrders = data.labTestOrders;
       if (Array.isArray(data.userActivityLogs)) userActivityLogs = data.userActivityLogs;
       if (Array.isArray(data.customServerFaqs)) customServerFaqs = data.customServerFaqs;
+      if (data.customSiteConfig && typeof data.customSiteConfig === 'object') {
+        customSiteConfig = data.customSiteConfig;
+      }
 
       // Restore credentials store from file
       if (Array.isArray(data.credentials)) {
@@ -1093,6 +1168,7 @@ function saveStorageToDisk() {
       labTestOrders,
       userActivityLogs: userActivityLogs.slice(0, 500),
       customServerFaqs,
+      customSiteConfig,
       credentials: Array.from(credentialStore.entries()),
       lastSaved: new Date().toISOString()
     };

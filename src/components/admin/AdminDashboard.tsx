@@ -47,7 +47,8 @@ import {
   Globe,
   Copy,
   Server,
-  HelpCircle
+  HelpCircle,
+  Share2
 } from 'lucide-react';
 import { User, HealthcareItem, EmergencyAlert, MEDICAL_SPECIALIZATIONS, UserDocument, KitPaymentOrder } from '../../types';
 import { api } from '../../services/api';
@@ -64,6 +65,7 @@ import { useAuth, isAuthorizedAdminEmail } from '../../context/AuthContext';
 import { RegistrationPageView } from '../registration/RegistrationPageView';
 import { DataTablePagination, paginateArray } from '../common/DataTablePagination';
 import { ExpandableFaqSection } from '../common/WebsiteEnhancements';
+import { SiteContentManager, EditorSectionTab } from './SiteContentManager';
 import { runClientSecurityAndPaginationSelfTests, recordAdminActionAudit } from '../../utils/security';
 import { broadcastEcosystemChange, subscribeToEcosystemSync, mergeLiveRecordsById } from '../../services/realtimeSync';
 
@@ -87,7 +89,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
     | 'payments'
     | 'database'
     | 'faq_management'
+    | 'site_content'
   >('overview');
+  const [siteContentInitialSection, setSiteContentInitialSection] = useState<EditorSectionTab>('socials');
   const [syncingFirebase, setSyncingFirebase] = useState(false);
 
   // Data states
@@ -928,6 +932,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
     { id: 'payments', num: 11, label: 'Kit Orders', title: 'Page 11: Kit Orders & Revenue Ledger', count: kitPayments.length },
     { id: 'database', num: 12, label: 'Cloud Database', title: 'Page 12: Firebase & Database Explorer', count: null },
     { id: 'faq_management', num: 13, label: 'FAQ Management', title: 'Page 13: Frequently Asked Questions (FAQ) Manager', count: null },
+    { id: 'site_content', num: 14, label: 'Site Content & Policies', title: 'Page 14: Website Policies, Social Accounts, Contact & Services', count: null },
   ] as const;
 
   const currentPageIndex = Math.max(
@@ -1043,7 +1048,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
               Smart Health Administration & Member Directory
             </h1>
             <p className="text-slate-200 text-xs sm:text-sm max-w-2xl">
-              Navigate across 12 dedicated pages to manage website members, hospital approvals, doctor credentials, patient health records, and Firebase synchronization.
+              Navigate across 14 dedicated pages to manage website members, hospital approvals, doctor credentials, patient health records, website policies &amp; services, and Firebase synchronization.
             </p>
           </div>
 
@@ -1085,6 +1090,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
             >
               <HelpCircle className="w-4 h-4" />
               <span>Manage FAQs</span>
+            </button>
+            <button
+              onClick={() => {
+                setSiteContentInitialSection('socials');
+                setActiveTab('site_content');
+              }}
+              className="px-3.5 py-2.5 bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-xs font-black rounded-2xl shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Edit Social Links</span>
+            </button>
+            <button
+              onClick={() => {
+                setSiteContentInitialSection('policies');
+                setActiveTab('site_content');
+              }}
+              className="px-3.5 py-2.5 bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-black rounded-2xl shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Globe className="w-4 h-4" />
+              <span>Site Content &amp; Policies</span>
             </button>
             {onNavigateToDatabase && (
               <button
@@ -1403,6 +1428,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
                       <span className="text-[11px] font-bold text-purple-700 font-mono">PAGE 12</span>
                       <h4 className="text-sm font-black text-slate-900 mt-0.5">Cloud Database Explorer</h4>
                       <p className="text-xs text-slate-700 mt-0.5">Inspect raw collections & sync to Firebase</p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-600 group-hover:translate-x-1 transition-transform" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('site_content')}
+                    className="p-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-left transition-all cursor-pointer flex items-center justify-between group"
+                  >
+                    <div>
+                      <span className="text-[11px] font-bold text-teal-700 font-mono">PAGE 14</span>
+                      <h4 className="text-sm font-black text-slate-900 mt-0.5">Site Content &amp; Policies</h4>
+                      <p className="text-xs text-slate-700 mt-0.5">Edit policies, socials, office info &amp; services</p>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-600 group-hover:translate-x-1 transition-transform" />
                   </button>
@@ -3711,6 +3749,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToData
             embeddedInAdmin={true}
           />
         </div>
+      )}
+
+      {/* ======================= PAGE 14: WEBSITE POLICIES, SOCIAL ACCOUNTS, CONTACT & SERVICES ======================= */}
+      {activeTab === 'site_content' && (
+        <SiteContentManager
+          adminEmail={currentAdminUser?.email || 'aivirtualcare@gmail.com'}
+          initialSection={siteContentInitialSection}
+        />
       )}
         </div>
 

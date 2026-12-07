@@ -27,8 +27,13 @@ import {
   SimpleCookieBanner,
   BackToTopButton,
   FloatingContactWidget,
-  LastUpdatedAndUtmBar,
 } from './components/common/WebsiteEnhancements';
+import {
+  HealthcareFooter,
+  HealthcareInfoPage,
+  HEALTHCARE_FOOTER_PAGE_KEYS,
+  HealthcareFooterPageKey,
+} from './components/common/HealthcareFooterAndPages';
 import { HeartPulse } from 'lucide-react';
 
 // Code-split heavy role dashboards and registration modules to shrink initial JS bundles
@@ -169,7 +174,8 @@ const MainAppContent: React.FC = () => {
       activeView === 'terms' ||
       activeView === 'about' ||
       activeView === 'security' ||
-      activeView === 'not-found';
+      activeView === 'not-found' ||
+      HEALTHCARE_FOOTER_PAGE_KEYS.has(activeView);
     if (user) {
       closeAuth();
       if (activeView === 'register' || activeView === 'landing') {
@@ -286,6 +292,17 @@ const MainAppContent: React.FC = () => {
               <AboutOrganizationPage
                 onBack={() => navigateToView(user ? 'dashboard' : 'landing')}
               />
+            ) : HEALTHCARE_FOOTER_PAGE_KEYS.has(activeView) ? (
+              <HealthcareInfoPage
+                pageKey={activeView as HealthcareFooterPageKey}
+                onBack={() => navigateToView(user ? 'dashboard' : 'landing')}
+                onNavigate={navigateToView}
+                onOpenAuth={openAuth}
+                onOpenContact={() => setIsContactOpen(true)}
+                isAuthenticated={!!user}
+                isStrictAdmin={isStrictAdmin}
+                adminEmail={user?.email || ''}
+              />
             ) : !user ? (
               activeView === 'register' ? (
                 <RegistrationPageView
@@ -332,74 +349,17 @@ const MainAppContent: React.FC = () => {
         />
       )}
 
-      {/* Glass Footer with Internal Links, Sitemap/Robots/LLMs, Privacy Policy & Terms */}
-      <footer className="relative z-10 bg-white/85 backdrop-blur-xl border-t border-slate-300/80 mt-8 py-6 text-xs text-slate-700 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 bg-teal-700 text-white rounded-md shadow-2xs">
-                <HeartPulse className="w-4 h-4" />
-              </div>
-              <a
-                href={user ? '/dashboard' : '/'}
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToView(user ? 'dashboard' : 'landing');
-                }}
-                className="font-bold text-slate-900 hover:text-teal-800 transition-colors"
-              >
-                Smart Health Management &amp; Accident Prevention System
-              </a>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-3 text-[11px]">
-              <a
-                href="/"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToView(user ? 'dashboard' : 'landing');
-                }}
-                className="hover:text-teal-800 hover:underline font-semibold"
-              >
-                IoT Healthcare Kits
-              </a>
-              <span aria-hidden="true">|</span>
-              <a
-                href="/register"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToView('register');
-                }}
-                className="hover:text-teal-800 hover:underline font-semibold"
-              >
-                NMC Verified Clinical Network
-              </a>
-              <span aria-hidden="true">|</span>
-              <a
-                href="/about-us"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigateToView('about');
-                }}
-                className="hover:text-teal-800 hover:underline font-semibold"
-              >
-                24x7 Trauma &amp; Accident Prevention
-              </a>
-              <span aria-hidden="true">|</span>
-              <span className="text-rose-700 font-bold">24x7 ER Hotline: 1-800-555-9111</span>
-            </div>
-          </div>
-
-          <LastUpdatedAndUtmBar
-            utmData={utmData}
-            onNavigate={navigateToView}
-            onResetCookies={() => {
-              localStorage.removeItem('smarthealth_cookie_consent');
-              setCookieBannerKey((k) => k + 1);
-            }}
-          />
-        </div>
-      </footer>
+      {/* 4-Column Healthcare Directory Footer (Company, Our Services, Need Help, Policy Info & Follow Us) */}
+      <HealthcareFooter
+        onNavigate={navigateToView}
+        isAuthenticated={!!user}
+        isStrictAdmin={isStrictAdmin}
+        utmData={utmData}
+        onResetCookies={() => {
+          localStorage.removeItem('smarthealth_cookie_consent');
+          setCookieBannerKey((k) => k + 1);
+        }}
+      />
 
       {/* Global Site Search Modal */}
       <SiteSearchModal

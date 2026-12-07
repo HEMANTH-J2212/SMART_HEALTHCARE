@@ -100,6 +100,13 @@ service cloud.firestore {
         data.status in ['pending', 'approved', 'rejected'];
     }
 
+    function isValidSiteConfig(data) {
+      return data.keys().size() <= 12 &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.configJson is string && data.configJson.size() >= 2 && data.configJson.size() <= 400000 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     function isValidIoTReading(data) {
       return data.keys().size() <= 60 &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 &&
@@ -319,7 +326,14 @@ service cloud.firestore {
       allow delete: if isMasterAdmin() && isValidId(fileId);
     }
 
-    // 14. Public Health Check Document (Prevents 403 console noise on boot)
+    // 14. Public Website Configuration (Policies, Socials, Contact, Services — Public Read, Master Admin Write)
+    match /site_config/{configId} {
+      allow read: if true;
+      allow create, update: if isMasterAdmin() && isValidId(configId) && isValidSiteConfig(incoming());
+      allow delete: if isMasterAdmin() && isValidId(configId);
+    }
+
+    // 15. Public Health Check Document (Prevents 403 console noise on boot)
     match /test/connection {
       allow read: if true;
       allow write: if false;
